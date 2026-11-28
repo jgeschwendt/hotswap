@@ -16,6 +16,8 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime},
 };
+#[cfg(test)]
+use tempfile as _;
 
 /// The reload body as a shell function, `reload <service> <domain> <plist>`: boots the service
 /// out, waits (30 s at most) for launchd to let go — a bootstrap in that window fails — then
@@ -621,7 +623,7 @@ fn layout(tool: &str, manifest: &Manifest, record: bool) -> Result<PathBuf, Stri
                     })
                     .is_some_and(|found| {
                         found.canonicalize().unwrap_or(found)
-                            == home.canonicalize().unwrap_or_else(|_| home.clone())
+                            == *home.canonicalize().ok().as_ref().unwrap_or(&home)
                     });
                 if !ours {
                     eprintln!(
@@ -752,14 +754,14 @@ fn cmd(program: &str) -> Command {
 fn note(home: &Path, label: &str, line: &str) {
     eprintln!("{line}");
     // no launchctl (Linux), no agent, no agent log
-    if on_path("launchctl") {
+    let _logged = on_path("launchctl").then(|| {
         best_effort(fs::create_dir_all(home.join("Library/Logs")));
         best_effort(
             (File::options().create(true).append(true))
                 .open(home.join(format!("Library/Logs/{label}.log")))
                 .and_then(|mut file| writeln!(file, "{line}")),
         );
-    }
+    });
 }
 
 /// The tool's lock beside its record in `state`, held until dropped; the kernel drops it if the

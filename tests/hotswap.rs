@@ -2,9 +2,10 @@
 //! `upgrade` — or, given `setup`, its `hotswap::ensure` — linking hotswap with the manifest named
 //! for it below, or in `MANIFEST`; run bare by cargo, it drives itself through every branch, and
 //! with `--ignored` (`cargo test -- --ignored`) through the real packslip and real releases.
-fn main() {
-    tests::main();
-}
+#[cfg(test)]
+use serde as _;
+#[cfg(test)]
+use tests::main;
 
 #[cfg(test)]
 mod tests {
@@ -16,8 +17,11 @@ mod tests {
         path::Path,
         process::{Command, exit},
         thread,
-        time::{Duration, Instant},
+        time::{Duration, Instant, SystemTime},
     };
+
+    /// A run under a scratch HOME: exit code, output, then the stubs' log.
+    type Launch<'launch> = dyn Fn(&mut Command, &[&str], &[(&str, &str)]) -> String + 'launch;
 
     pub fn main() {
         let mut args = env::args();
@@ -25,7 +29,7 @@ mod tests {
         // the file name, so a shim's exec of `…/installs/<key>/<v>/m` is tool `m`
         let tool =
             (Path::new(&argv0).file_name()).map_or(String::new(), |n| n.to_string_lossy().into());
-        let m = json!({
+        let manifests = json!({
             "bare": {"repo": "x/bare"},
             "gone": {"bin": "g", "repo": "x/g", "smoke": [["absent"]]},
             "m": {"repo": "x/m", "setup": ["m", "setup"], "signer": "ps1_m", "smoke": [["chk", "m"]]},
@@ -35,30 +39,35 @@ mod tests {
         let given = env::var("MANIFEST")
             .ok()
             .map(|j| serde_json::from_str(&j).unwrap());
-        let of = |t: &str| {
-            serde_json::from_value(given.clone().or(m.get(t).cloned()).unwrap_or(json!({})))
-                .unwrap()
+        let of = |name: &str| {
+            serde_json::from_value(
+                given
+                    .clone()
+                    .or_else(|| manifests.get(name).cloned())
+                    .unwrap_or_else(|| json!({})),
+            )
+            .unwrap()
         };
         // `<tool> upgrade …` as an agent runs it, the verb dropped as a tool's main drops it
-        let args = args.skip_while(|a| a == "upgrade").collect::<Vec<_>>();
-        let known = given.is_some() || m.get(&tool).is_some();
+        let args = args.skip_while(|arg| arg == "upgrade").collect::<Vec<_>>();
+        let known = given.is_some() || manifests.get(&tool).is_some();
         match tool.as_str() {
             "forget" => {
-                if let Err(e) = hotswap::forget("t") {
-                    eprintln!("{e}");
+                if let Err(err) = hotswap::forget("t") {
+                    eprintln!("{err}");
                     exit(2)
                 }
             }
             "install" => exit(hotswap::install("t", &of("t"))),
-            t if known && args == ["setup"] => match hotswap::ensure(t, &of(t)) {
-                Ok(p) => println!("{}", p.display()),
-                Err(e) => {
-                    eprintln!("{e}");
+            name if known && args == ["setup"] => match hotswap::ensure(name, &of(name)) {
+                Ok(path) => println!("{}", path.display()),
+                Err(err) => {
+                    eprintln!("{err}");
                     exit(2)
                 }
             },
-            t if known => exit(hotswap::upgrade(t, &of(t), &args)),
-            _ if args.iter().any(|a| a == "--ignored") => real(),
+            name if known => exit(hotswap::upgrade(name, &of(name), &args)),
+            _ if args.iter().any(|arg| arg == "--ignored") => real(),
             _ => suite(),
         }
     }
@@ -66,47 +75,55 @@ mod tests {
     /// The real thing, in a scratch HOME with launchctl stubbed: bootstrap the pinned packslip from two
     /// tools at once and install the latest grove and routines, upgrade onto it from an older real release (pruning the oldest),
     /// roll back by `--back` and by a red smoke, and refuse a wrong signer. Network, so ignored.
+    #[expect(
+        clippy::single_call_fn,
+        reason = "the network run is its own entry, reached once from main"
+    )]
     fn real() {
-        let d = tempfile::tempdir().unwrap();
-        let p = d.path();
-        let root = p.join(".local/share/hotswap");
-        let lctl = p.join("bin/launchctl");
-        fs::create_dir_all(lctl.parent().unwrap()).unwrap();
-        fs::write(&lctl, "#!/bin/sh\n").unwrap();
-        fs::set_permissions(&lctl, fs::Permissions::from_mode(0o755)).unwrap();
-        let path = format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", p.join("bin").display());
-        let signer = "ps1_rahbrmrvyrwx2q75yvkfebgfzy";
+        let scratch = tempfile::tempdir().unwrap();
+        let home = scratch.path();
+        let root = home.join(".local/share/hotswap");
+        let launchctl = home.join("bin/launchctl");
+        fs::create_dir_all(launchctl.parent().unwrap()).unwrap();
+        fs::write(&launchctl, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&launchctl, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!(
+            "{}:/usr/bin:/bin:/usr/sbin:/sbin",
+            home.join("bin").display()
+        );
+        let pin = "ps1_rahbrmrvyrwx2q75yvkfebgfzy";
         let tool = |name: &str, manifest: Value, args: &[&str]| {
             let started = Instant::now();
-            let o = (Command::new(env::current_exe().unwrap())
+            let output = (Command::new(env::current_exe().unwrap())
                 .arg0(name)
                 .args(args))
-            .env("HOME", p)
+            .env("HOME", home)
             .env("PATH", &path)
             .env("MANIFEST", manifest.to_string())
             .env_remove("XDG_DATA_HOME")
             .output()
             .unwrap();
-            let out = String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned();
+            let out =
+                String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
             println!(
-                "{name} {}: {:.1?}, exit {:?}\n  {}",
+                "{name} {}: {:.1}s, exit {}\n  {}",
                 args.join(" "),
-                started.elapsed(),
-                o.status.code(),
+                started.elapsed().as_secs_f64(),
+                output.status.code().unwrap_or(-1),
                 out.trim().replace('\n', "\n  ")
             );
-            (o.status.code().unwrap_or(-1), out)
+            (output.status.code().unwrap_or(-1), out)
         };
         let grove = |smoke: &str, signer: &str, args: &[&str]| {
-            let m = json!({"repo": "jgeschwendt/grove", "signer": signer, "smoke": [["sh", "-c", smoke]]});
-            tool("grove", m, args)
+            let manifest = json!({"repo": "jgeschwendt/grove", "signer": signer, "smoke": [["sh", "-c", smoke]]});
+            tool("grove", manifest, args)
         };
         let version = || {
-            let o = Command::new(p.join(".local/bin/grove"))
+            let output = Command::new(home.join(".local/bin/grove"))
                 .arg("--version")
                 .output()
                 .unwrap();
-            String::from_utf8(o.stdout).unwrap().trim().to_owned()
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
         };
         let current = || {
             fs::read_link(root.join("grove/current"))
@@ -115,104 +132,113 @@ mod tests {
                 .to_string()
         };
         let versions = || {
-            let mut v = (fs::read_dir(root.join("grove")).unwrap().flatten())
-                .map(|e| e.file_name().to_string_lossy().into_owned())
+            let mut names = (fs::read_dir(root.join("grove")).unwrap().flatten())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
                 .collect::<Vec<_>>();
-            v.sort();
-            v.join(" ")
+            names.sort();
+            names.join(" ")
         };
         let state =
-            || fs::read_to_string(p.join(".local/state/hotswap/grove.json")).unwrap_or_default();
+            || fs::read_to_string(home.join(".local/state/hotswap/grove.json")).unwrap_or_default();
         // each tool installed alone, then both at once: packslip bootstrapped by its pinned sha256
         // under two temp names, the latest of each relocated into the layout and run from there, each
         // tool's packslip dirs its own, so neither waits on the other; packslip's exports stay off
         // ~/.local/bin
         let routines = json!({"bin": "routine", "repo": "jgeschwendt/routines", "signer": "ps1_t5o72jatmrlk56zmnxvdyjrvry"});
         let unmade = || {
-            for d in [".local/share/hotswap", ".local/bin", ".local/state"] {
-                fs::remove_dir_all(p.join(d)).ok();
+            for dir in [".local/share/hotswap", ".local/bin", ".local/state"] {
+                fs::remove_dir_all(home.join(dir)).unwrap_or_default();
             }
         };
-        let timed = |f: &dyn Fn() -> i32| {
+        let timed = |run: &dyn Fn() -> i32| {
             let started = Instant::now();
-            assert_eq!(f(), 0);
-            started.elapsed()
+            assert_eq!(run(), 0);
+            started.elapsed().as_secs_f64()
         };
         let solo_routines = timed(&|| tool("routines", routines.clone(), &["setup"]).0);
         unmade();
-        let solo_grove = timed(&|| grove("true", signer, &["setup"]).0);
+        let solo_grove = timed(&|| grove("true", pin, &["setup"]).0);
         unmade();
         let both = timed(&|| {
-            thread::scope(|s| {
-                let r = s.spawn(|| tool("routines", routines.clone(), &["setup"]).0);
-                grove("true", signer, &["setup"]).0 + r.join().unwrap()
+            thread::scope(|scope| {
+                let routines_run = scope.spawn(|| tool("routines", routines.clone(), &["setup"]).0);
+                grove("true", pin, &["setup"])
+                    .0
+                    .saturating_add(routines_run.join().unwrap())
             })
         });
         println!(
-            "solo routines {solo_routines:.1?}, solo grove {solo_grove:.1?}, both at once {both:.1?}"
+            "solo routines {solo_routines:.1}s, solo grove {solo_grove:.1}s, both at once {both:.1}s"
         );
         let latest = current();
         assert_eq!(version(), format!("grove {latest}"));
-        let local = fs::read_dir(p.join(".local/bin"))
+        let mut local = fs::read_dir(home.join(".local/bin"))
             .unwrap()
             .flatten()
-            .map(|e| e.file_name())
+            .map(|entry| entry.file_name())
             .collect::<Vec<_>>();
-        let mut local = local;
         local.sort();
         assert_eq!(local, ["grove", "routine"]);
-        let routine = Command::new(p.join(".local/bin/routine"))
+        let routine = Command::new(home.join(".local/bin/routine"))
             .arg("--version")
             .output()
             .unwrap();
         assert!(routine.status.success());
         // two older releases beside it, the newest gone, a green record on the middle one
         let ps = root.join("packslip/1.11.4/packslip");
-        for v in ["2026.11.1", "2026.11.2"] {
+        for older in ["2026.11.1", "2026.11.2"] {
             let staged = root.join("stage/grove");
-            let o = (Command::new(&ps).args([
+            let output = (Command::new(&ps).args([
                 "install",
                 "github.com/jgeschwendt/grove",
                 "--version",
-                v,
+                older,
                 "--pin",
-                signer,
+                pin,
             ]))
             .arg("--install-dir")
             .arg(&staged)
             .arg("--bin-dir")
             .arg(root.join("packslip/bin"))
-            .env("HOME", p)
+            .env("HOME", home)
             .env("XDG_CONFIG_HOME", root.join("packslip/config"))
             .env("XDG_DATA_HOME", root.join("packslip/data"))
             .env("XDG_STATE_HOME", root.join("packslip/state"))
             .output()
             .unwrap();
-            assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-            fs::rename(&staged, root.join("grove").join(v)).unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            fs::rename(&staged, root.join("grove").join(older)).unwrap();
         }
         fs::remove_dir_all(root.join("grove").join(&latest)).unwrap();
         fs::remove_file(root.join("grove/current")).unwrap();
         symlink("2026.11.2", root.join("grove/current")).unwrap();
-        let r = json!({"at": 0, "ok": true, "smoke": [], "version": "2026.11.2"});
-        fs::create_dir_all(p.join(".local/state/hotswap")).unwrap();
-        fs::write(p.join(".local/state/hotswap/grove.json"), r.to_string()).unwrap();
+        let record = json!({"at": 0, "ok": true, "smoke": [], "version": "2026.11.2"});
+        fs::create_dir_all(home.join(".local/state/hotswap")).unwrap();
+        fs::write(
+            home.join(".local/state/hotswap/grove.json"),
+            record.to_string(),
+        )
+        .unwrap();
         assert_eq!(version(), "grove 2026.11.2");
         // upgrade: latest fetched and verified, green; the oldest pruned
         let smoke = "grove --version";
-        assert_eq!(grove(smoke, signer, &[]).0, 0);
+        assert_eq!(grove(smoke, pin, &[]).0, 0);
         assert_eq!(
             (current(), version()),
             (latest.clone(), format!("grove {latest}"))
         );
         assert_eq!(versions(), format!("2026.11.2 {latest} current"));
         // a deliberate rollback, no network; then the left version is held
-        assert_eq!(grove(smoke, signer, &["--back"]).0, 0);
+        assert_eq!(grove(smoke, pin, &["--back"]).0, 0);
         assert_eq!(version(), "grove 2026.11.2");
-        assert_eq!(grove(smoke, signer, &[]).0, 1);
+        assert_eq!(grove(smoke, pin, &[]).0, 1);
         // --retry onto latest, whose smoke goes red: rolled back to 2026.11.2, which holds
         let only = "grove --version | grep -qx 'grove 2026.11.2'";
-        let (code, out) = grove(only, signer, &["--retry"]);
+        let (code, out) = grove(only, pin, &["--retry"]);
         assert_eq!(
             (code, out.trim()),
             (
@@ -223,9 +249,10 @@ mod tests {
         assert_eq!(version(), "grove 2026.11.2");
         // a wrong signer is refused by packslip: nothing moves, nothing recorded
         let before = state();
-        let (code, out) = grove(smoke, "ps1_aaaaaaaaaaaaaaaaaaaaaaaaaa", &["--retry"]);
+        let (refused_code, refused_out) =
+            grove(smoke, "ps1_aaaaaaaaaaaaaaaaaaaaaaaaaa", &["--retry"]);
         assert_eq!(
-            (code, out.trim()),
+            (refused_code, refused_out.trim()),
             (
                 2,
                 "grove: packslip install failed: signer does not match constraint 0's signer fingerprints"
@@ -233,27 +260,6 @@ mod tests {
         );
         assert_eq!((current(), state()), ("2026.11.2".into(), before));
         println!("real: packslip 1.11.4, grove 2026.11.1 · 2026.11.2 → {latest} and back");
-    }
-
-    /// A run under a scratch HOME: exit code, output, then the stubs' log.
-    type Launch<'a> = dyn Fn(&mut Command, &[&str], &[(&str, &str)]) -> String + 'a;
-
-    /// `packslip.<pid>.tmp` read as `packslip.$PID.tmp`: a bootstrap's temp name is its own.
-    fn unpid(s: &str) -> String {
-        let mut out = String::new();
-        let mut rest = s;
-        while let Some(i) = rest.find("packslip.") {
-            let (head, tail) = rest.split_at(i + "packslip.".len());
-            out.push_str(head);
-            let digits = tail.len() - tail.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-            if digits > 0 && tail[digits..].starts_with(".tmp") {
-                out.push_str("$PID");
-            } else {
-                out.push_str(&tail[..digits]);
-            }
-            rest = &tail[digits..];
-        }
-        out + rest
     }
 
     // One host walked through every branch. `curl`, `launchctl`, `uname` and `chk` are one sh stub
@@ -273,28 +279,37 @@ mod tests {
     // one-shot `crash.<version>` makes its `setup` SIGKILL its caller. `old/t` leads PATH, as a shim
     // leaves the running install's bin dir: a step that runs it fails the exact log match. The temp
     // dir's `&<>` must be escaped in the plist.
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::single_call_fn,
+        reason = "one host walked through every branch in order; a split would be a helper called once, and inlining it into main would bury the dispatch"
+    )]
     fn suite() {
-        let d = tempfile::Builder::new().prefix("hot&<>").tempdir().unwrap();
-        let p = d.path();
-        let (bin, old, root) = (p.join("bin"), p.join("old"), p.join(".local/share/hotswap"));
+        let scratch = tempfile::Builder::new().prefix("hot&<>").tempdir().unwrap();
+        let host = scratch.path();
+        let (bin, old, root) = (
+            host.join("bin"),
+            host.join("old"),
+            host.join(".local/share/hotswap"),
+        );
         let ts = root.join("t");
         let stub = format!(
             "#!/bin/sh\nn=${{0##*/}}; v=$(readlink '{t}/current'); log=log\ncase \"$(ps -ww -o command= -p $PPID)\" in *'state = running'*) log=waiter.log;; esac\necho \"$n $*\" >> '{p}'/$log\nif [ \"$n\" = curl ] && [ ! -e '{p}/curl.code' ]; then case \"$*\" in *releases/latest) for u; do :; done; r=${{u#https://github.com/}}; r=${{r%/releases/latest}}; [ \"$(cut -d' ' -f1 '{p}/renamed' 2>/dev/null)\" = \"$r\" ] && {{ r=$(cut -d' ' -f2 '{p}/renamed'); case \"$*\" in *-fsSIL*) ;; *) printf 'https://github.com/%s/releases/latest' \"$r\"; exit 0;; esac; }}; t=$(cat '{p}/tag' 2>/dev/null); if [ -n \"$t\" ]; then printf 'https://github.com/%s/releases/tag/v%s' \"$r\" \"$t\"; else printf 'https://github.com/%s/releases' \"$r\"; fi; exit 0;; esac; fi\n[ \"$n $2\" = 'curl -fsSL' ] && {{ cat '{p}/garbage' 2>/dev/null || cat '{p}/packslip.stub'; }} > \"$4\"\n[ \"$n $1\" = 'launchctl bootout' ] && touch '{p}/booted'\n[ \"$n $1\" = 'launchctl print' ] && [ -e '{p}/booted' ] && exit 113\n[ \"$n $1\" = 'launchctl bootstrap' ] && rm '{p}/once' 2>/dev/null && echo 'Bootstrap failed: 5: Input/output error' >&2 && exit 5\n[ \"$n $1\" = 'launchctl bootstrap' ] && [ ! -e '{p}/launchctl.bootstrap.code' ] && rm -f '{p}/booted'\ncat '{p}'/\"$n.$1.out\" 2>/dev/null || cat '{p}'/\"$n.out\" 2>/dev/null || echo \"$1 out\"; [ -e '{p}/quiet' ] || echo \"$1 err\" >&2\nexit $(cat \"{p}/$n.code\" 2>/dev/null || cat \"{p}/$n.$1.code\" 2>/dev/null || cat \"{p}/$n@$v.code\" 2>/dev/null || cat \"{p}/$n.$1@$(readlink '{m}').code\" 2>/dev/null || echo 0)\n",
             t = ts.display(),
             m = root.join("m/current").display(),
-            p = p.display()
+            p = host.display()
         );
         let hash = format!(
             "#!/bin/sh\nfor f; do :; done\necho \"${{0##*/}} $*\" >> '{0}/log'\n[ -e \"$f\" ] || {{ echo \"$f: No such file or directory\" >&2; exit 1; }}\ngrep -q packslip-stub \"$f\" && echo \"$(cat '{0}/sum')  $f\" || echo \"bad  $f\"\n",
-            p.display()
+            host.display()
         );
-        let tool = format!(
+        let tool_stub = format!(
             "#!/bin/sh\nn=${{0##*/}}; r=$(readlink -f \"$0\"); r=${{r#*/hotswap/*/}}; v=${{r%%/*}}\necho \"$n@$v $*\" >> '{0}/log'\n[ \"$1\" = setup ] && rm \"{0}/crash.$v\" 2>/dev/null && kill -9 $PPID\necho \"$1 out\"; [ -e '{0}/quiet' ] || echo \"$1 err\" >&2\nexit $(cat \"{0}/$n.code\" 2>/dev/null || cat \"{0}/$n.$1.code\" 2>/dev/null || echo 0)\n",
-            p.display()
+            host.display()
         );
         let packslip = format!(
             "#!/bin/sh\n# packslip-stub\necho \"packslip $* state=$XDG_STATE_HOME\" >> '{0}/log'\n[ -e '{0}/packslip.code' ] && printf 'Error: \\n   0: \\033[91mno release\\033[0m\\n\\nLocation:\\n' >&2 && exit 1\n[ -e '{0}/packslip.kill' ] && kill -9 $$\n[ -e '{0}/packslip.hang' ] && {{ (sleep 2; touch '{0}/hung') & sleep 30; }}\n[ -e '{0}/packslip.silent' ] && exit 0\nn=${{2##*/}}; rel=$n; [ \"$n\" = t ] || [ \"$n\" = m ] || rel=bin/$n\nmkdir -p \"$(dirname \"$6/$rel\")\" && cp '{0}/tool.stub' \"$6/$rel\"\nif [ -e '{0}/packslip.nobin' ]; then rm -f \"$8/$n\"; else ln -sf \"$(cd \"$6\" && pwd -P)/$rel\" \"$8/$n\"; fi\necho \"Installed $2 $(cat '{0}/next') at $6\"\n",
-            p.display()
+            host.display()
         );
         let exe = |path: &Path, body: &str| {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -309,101 +324,133 @@ mod tests {
         }
         exe(
             &old.join("t"),
-            &format!("#!/bin/sh\necho \"old t $*\" >> '{}/log'\n", p.display()),
+            &format!("#!/bin/sh\necho \"old t $*\" >> '{}/log'\n", host.display()),
         );
-        exe(&p.join("packslip.stub"), &packslip);
-        exe(&p.join("tool.stub"), &tool);
-        let put_file = |name: &str, body: &str| fs::write(p.join(name), body).unwrap();
+        exe(&host.join("packslip.stub"), &packslip);
+        exe(&host.join("tool.stub"), &tool_stub);
+        let put_file = |name: &str, body: &str| fs::write(host.join(name), body).unwrap();
         let code = |name: &str| put_file(name, "3");
-        let rm = |name: &str| fs::remove_file(p.join(name)).unwrap();
-        let tag = |v: &str| put_file("tag", v);
+        let rm = |name: &str| fs::remove_file(host.join(name)).unwrap();
+        let tag = |version: &str| put_file("tag", version);
         put_file("uname.out", "Darwin arm64\n");
         let sum = "2b21dc68d54c23a56123f9f9d7402a8b9cfb1e6950c5d4966730ec5cee20146b";
         put_file("sum", sum);
         let uid = String::from_utf8(Command::new("id").arg("-u").output().unwrap().stdout).unwrap();
-        let norm = |s: &str| {
-            unpid(s)
+        // `packslip.<pid>.tmp` read as `packslip.$PID.tmp`: a bootstrap's temp name is its own
+        let unpid = |text: &str| {
+            let mut out = String::new();
+            let mut rest = text;
+            while let Some(at) = rest.find("packslip.") {
+                let (head, tail) = rest.split_at(at.saturating_add("packslip.".len()));
+                out.push_str(head);
+                let after = tail.trim_start_matches(|ch: char| ch.is_ascii_digit());
+                let (digits, _) = tail.split_at(tail.len().saturating_sub(after.len()));
+                if !digits.is_empty() && after.starts_with(".tmp") {
+                    out.push_str("$PID");
+                } else {
+                    out.push_str(digits);
+                }
+                rest = after;
+            }
+            out.push_str(rest);
+            out
+        };
+        let norm = |text: &str| {
+            unpid(text)
                 .replace(&format!("gui/{}", uid.trim()), "gui/$UID")
-                .replace(&p.display().to_string(), "~")
+                .replace(&host.display().to_string(), "~")
         };
         // exit code, stdout + stderr, then the stubs' log, the temp dir read as `~`
         let path = format!("{}:{}:/bin:/usr/bin", old.display(), bin.display());
         // the scratch HOME stands in for the account's (HOTSWAP_TEST_HOME), so the agent's load path
         // runs; an empty value unsets it, and the account's own home, from its passwd entry, refuses
-        let launch = |c: &mut Command, args: &[&str], envs: &[(&str, &str)]| {
-            (c.args(args).env("HOME", p).env("PATH", &path))
-                .env("HOTSWAP_TEST_HOME", p)
+        let launch = |cmd: &mut Command, args: &[&str], envs: &[(&str, &str)]| {
+            let _env = (cmd.args(args).env("HOME", host).env("PATH", &path))
+                .env("HOTSWAP_TEST_HOME", host)
                 .env_remove("MISE_DATA_DIR")
                 .env_remove("XDG_DATA_HOME")
                 .envs(envs.iter().copied());
             if envs.contains(&("HOTSWAP_TEST_HOME", "")) {
-                c.env_remove("HOTSWAP_TEST_HOME");
+                let _unset = cmd.env_remove("HOTSWAP_TEST_HOME");
             }
-            let o = c.output().unwrap();
-            let log = fs::read_to_string(p.join("log")).unwrap_or_default();
-            fs::remove_file(p.join("log")).ok();
-            let out = String::from_utf8_lossy(&[o.stdout, o.stderr].concat()).into_owned();
+            let output = cmd.output().unwrap();
+            let log = fs::read_to_string(host.join("log")).unwrap_or_default();
+            fs::remove_file(host.join("log")).unwrap_or_default();
+            let out =
+                String::from_utf8_lossy(&[output.stdout, output.stderr].concat()).into_owned();
             // a signal death reads -1
-            norm(&format!("{}\n{out}{log}", o.status.code().unwrap_or(-1)))
+            norm(&format!(
+                "{}\n{out}{log}",
+                output.status.code().unwrap_or(-1)
+            ))
         };
-        let go = |tool: &str, args: &[&str], envs: &[(&str, &str)]| {
+        let go = |name: &str, args: &[&str], envs: &[(&str, &str)]| {
             launch(
-                Command::new(env::current_exe().unwrap()).arg0(tool),
+                Command::new(env::current_exe().unwrap()).arg0(name),
                 args,
                 envs,
             )
         };
         let run = |args: &[&str]| go("t", args, &[]);
         // the agent's own tick: launchd names its job in XPC_SERVICE_NAME
-        let tick = |t: &str| {
-            let label = format!("dev.gigantic.{t}.upgrade");
-            go(t, &[], &[("XPC_SERVICE_NAME", &label)])
+        let tick = |name: &str| {
+            let label = format!("dev.gigantic.{name}.upgrade");
+            go(name, &[], &[("XPC_SERVICE_NAME", &label)])
         };
-        let state_dir = p.join(".local/state/hotswap");
-        let rec = |tool: &str| {
+        let state_dir = host.join(".local/state/hotswap");
+        let rec = |name: &str| {
             serde_json::from_slice::<Value>(
-                &fs::read(state_dir.join(format!("{tool}.json"))).unwrap(),
+                &fs::read(state_dir.join(format!("{name}.json"))).unwrap(),
             )
             .unwrap()
         };
         let state = || {
-            let r = rec("t");
-            let f = |k: &str| r[k].to_string();
-            [f("version"), f("previous"), f("ok"), f("failed"), f("red")].join(" ")
+            let record = rec("t");
+            let field = |key: &str| record[key].to_string();
+            [
+                field("version"),
+                field("previous"),
+                field("ok"),
+                field("failed"),
+                field("red"),
+            ]
+            .join(" ")
         };
         let probes = || {
-            let r = rec("t");
-            let s = r["smoke"].as_array().unwrap().iter();
-            s.map(|s| format!("{} {}", s["probe"], s["code"]))
+            let record = rec("t");
+            let smokes = record["smoke"].as_array().unwrap().iter();
+            smokes
+                .map(|smoke| format!("{} {}", smoke["probe"], smoke["code"]))
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        // a green record at `v`, whose previous is 0 — a version the layout never holds
-        let put = |v: &str| {
-            let r = json!({"at": 0, "ok": true, "previous": "0", "smoke": [], "version": v});
-            fs::write(state_dir.join("t.json"), r.to_string()).unwrap();
+        // a green record at `version`, whose previous is 0 — a version the layout never holds
+        let put = |version: &str| {
+            let record =
+                json!({"at": 0, "ok": true, "previous": "0", "smoke": [], "version": version});
+            fs::write(state_dir.join("t.json"), record.to_string()).unwrap();
         };
         // the versions under the root, the active one marked
         let versions = |dir: &Path| {
             let cur = fs::read_link(dir.join("current")).unwrap();
-            let mut v = (fs::read_dir(dir).unwrap().flatten())
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .filter(|n| n != "current")
-                .map(|n| {
-                    if cur == Path::new(&n) {
-                        format!("{n}*")
+            let mut names = (fs::read_dir(dir).unwrap().flatten())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name != "current")
+                .map(|name| {
+                    if cur == Path::new(&name) {
+                        format!("{name}*")
                     } else {
-                        n
+                        name
                     }
                 })
                 .collect::<Vec<_>>();
-            v.sort();
-            v.join(" ")
+            names.sort();
+            names.join(" ")
         };
-        let lay = |v: &str| exe(&ts.join(v).join("t"), &tool);
-        let repoint = |v: &str| {
+        let lay = |version: &str| exe(&ts.join(version).join("t"), &tool_stub);
+        let repoint = |version: &str| {
             fs::remove_file(ts.join("current")).unwrap();
-            symlink(v, ts.join("current")).unwrap();
+            symlink(version, ts.join("current")).unwrap();
         };
         let latest = |repo: &str| {
             format!(
@@ -411,23 +458,23 @@ mod tests {
             )
         };
         let t_latest = latest("x/t");
-        let pk = |tool: &str, repo: &str, pin: &str| {
+        let pk = |name: &str, repo: &str, pin: &str| {
             format!(
-                "packslip install github.com/{repo} --pin {pin} --install-dir ~/.local/share/hotswap/packslip/{tool}/stage --bin-dir ~/.local/share/hotswap/packslip/{tool}/bin state=~/.local/share/hotswap/packslip/{tool}/state\n"
+                "packslip install github.com/{repo} --pin {pin} --install-dir ~/.local/share/hotswap/packslip/{name}/stage --bin-dir ~/.local/share/hotswap/packslip/{name}/bin state=~/.local/share/hotswap/packslip/{name}/state\n"
             )
         };
         let uname = "uname -sm\n";
         let checked = "shasum -a 256 ~/.local/share/hotswap/packslip/1.11.4/packslip\n";
         let fetch =
-            |tool: &str, repo: &str, pin: &str| format!("{uname}{checked}{}", pk(tool, repo, pin));
+            |name: &str, repo: &str, pin: &str| format!("{uname}{checked}{}", pk(name, repo, pin));
         let t_fetch = fetch("t", "x/t", "ps1_t");
         let t_pk = pk("t", "x/t", "ps1_t");
-        let print = |t: &str| format!("launchctl print gui/$UID/dev.gigantic.{t}.upgrade\n");
+        let print = |name: &str| format!("launchctl print gui/$UID/dev.gigantic.{name}.upgrade\n");
         let t_print = print("t");
         let agent_print = "launchctl print gui/$UID/dev.gigantic.t\n";
-        let steps = |v: &str| {
+        let steps = |ver: &str| {
             format!(
-                "t@{v} setup\n{agent_print}launchctl kickstart -k gui/$UID/dev.gigantic.t\nt@{v} version\nchk x\n"
+                "t@{ver} setup\n{agent_print}launchctl kickstart -k gui/$UID/dev.gigantic.t\nt@{ver} version\nchk x\n"
             )
         };
         // --check names the kick step's argv, the script whole: it reads the agent only when it runs
@@ -458,10 +505,10 @@ mod tests {
         let none = "2\nt: no version under ~/.local/share/hotswap/t; run t setup\n";
         assert_eq!(run(&["--check"]), none);
         assert_eq!(run(&[]), none);
-        assert!(!root.exists() && !p.join(".local/bin").exists());
+        assert!(!root.exists() && !host.join(".local/bin").exists());
 
         // the upgrade agent's plist, ensure's to write: the link on a PATH without mise
-        let home = p
+        let home = host
             .display()
             .to_string()
             .replace("hot&<>", "hot&amp;&lt;&gt;");
@@ -505,7 +552,7 @@ mod tests {
                 .into_iter()
                 .flatten()
                 .flatten())
-            .any(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .any(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
         };
         put_file("uname.out", "Darwin x86_64\n");
         assert_eq!(
@@ -524,7 +571,8 @@ mod tests {
         assert!(!temps());
         rm("curl.code");
         put_file("garbage", "#!/bin/sh\n");
-        let mismatch = |url: &str, sum: &str| format!("{url} is not the pinned sha256 {sum}");
+        let mismatch =
+            |addr: &str, digest: &str| format!("{addr} is not the pinned sha256 {digest}");
         assert_eq!(
             go("install", &[], &[]),
             format!("{err}{}\n{boot}", mismatch(url, sum))
@@ -593,9 +641,9 @@ mod tests {
         // 1, never on disk here: ensure records the version it installs, with no previous
         put_file("booted", "");
         fs::create_dir_all(&state_dir).unwrap();
-        let r = json!({"at": 0, "ok": true, "previous": "0", "smoke": [], "version": "1"});
-        fs::write(state_dir.join("t.json"), r.to_string()).unwrap();
-        let t_plist = p.join("Library/LaunchAgents/dev.gigantic.t.upgrade.plist");
+        let legacy = json!({"at": 0, "ok": true, "previous": "0", "smoke": [], "version": "1"});
+        fs::write(state_dir.join("t.json"), legacy.to_string()).unwrap();
+        let t_plist = host.join("Library/LaunchAgents/dev.gigantic.t.upgrade.plist");
         let load = "launchctl print-disabled gui/$UID\nlaunchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.gigantic.t.upgrade.plist\n";
         assert_eq!(
             go("install", &[], &[]),
@@ -606,7 +654,7 @@ mod tests {
         assert!(!temps());
         assert_eq!(versions(&ts), "2*");
         assert_eq!(
-            fs::read_link(p.join(".local/bin/t")).unwrap(),
+            fs::read_link(host.join(".local/bin/t")).unwrap(),
             ts.join("current/t")
         );
         assert!(!staged.exists());
@@ -649,7 +697,7 @@ mod tests {
         );
         rm("launchctl.print.out");
         // no launchctl on PATH (Linux): no agent, no plist, no log, no line
-        let bare_path = p.join("empty");
+        let bare_path = host.join("empty");
         fs::create_dir_all(&bare_path).unwrap();
         fs::remove_file(&t_plist).unwrap();
         let bare_path = bare_path.display().to_string();
@@ -659,7 +707,7 @@ mod tests {
         assert_eq!(run(&["setup"]), format!("0\n~/.local/bin/t\n{t_print}"));
         // a `current` whose version went is repaired by the next upgrade even off mise; the repair's
         // failed install leaves no stage
-        fs::rename(ts.join("2"), p.join("t2")).unwrap();
+        fs::rename(ts.join("2"), host.join("t2")).unwrap();
         code("packslip.code");
         assert_eq!(
             run(&[]),
@@ -674,7 +722,7 @@ mod tests {
             )
         );
         assert_eq!(versions(&ts), "2*");
-        fs::remove_dir_all(p.join("t2")).unwrap();
+        fs::remove_dir_all(host.join("t2")).unwrap();
 
         // the latest check failing, then naming no release: nothing tried; a renamed repo's redirect
         // lands on its tag all the same
@@ -711,7 +759,7 @@ mod tests {
         code("chk.code");
         assert_eq!(run(&[]), red("no previous version", &swap("2", "2")));
         assert_eq!(state(), r#""2" null false "chk x" "2""#);
-        let wait = |v: &str| format!("t: {v} is red; waiting for a newer release");
+        let wait = |ver: &str| format!("t: {ver} is red; waiting for a newer release");
         assert_eq!(run(&[]), format!("1\n{}\n{t_latest}", wait("2")));
         assert_eq!(run(&["--check"]), format!("0\n{}\n{t_latest}", wait("2")));
         rm("chk.code");
@@ -753,12 +801,12 @@ mod tests {
         assert_eq!(run(&["--check"]), format!("0\nt 3: up to date\n{t_latest}"));
         // a newer release in --check is reported, not fetched
         tag("4");
-        let plan = plan_of(swap("3", "3")).replace("t@3 ", "t ");
+        let plan_four = plan_of(swap("3", "3")).replace("t@3 ", "t ");
         // --check runs no step, so reads no agent, even a constrained one
         put_file("launchctl.print.out", "path = ~/x.plist\nmanaged LWCR\n");
         assert_eq!(
             run(&["--check"]),
-            format!("0\nt: 3 → 4\n  {plan}\n{t_latest}")
+            format!("0\nt: 3 → 4\n  {plan_four}\n{t_latest}")
         );
         rm("launchctl.print.out");
         // packslip skips a withdrawn 4 and chooses 3: nothing newer, nothing kept, and within the
@@ -781,12 +829,12 @@ mod tests {
         // decision)
         let constrained_agent = format!(
             "path = {}/Library/LaunchAgents/dev.gigantic.t.plist\nproperties = managed LWCR | has LWCR\n",
-            p.display()
+            host.display()
         );
         put_file("launchctl.print.out", &constrained_agent);
-        let lwcr = |v: &str| {
+        let lwcr = |ver: &str| {
             format!(
-                "t@{v} setup\n{agent_print}launchctl print-disabled gui/$UID\nlaunchctl bootout gui/$UID/dev.gigantic.t\n{agent_print}launchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.gigantic.t.plist\nt@{v} version\nchk x\n"
+                "t@{ver} setup\n{agent_print}launchctl print-disabled gui/$UID\nlaunchctl bootout gui/$UID/dev.gigantic.t\n{agent_print}launchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.gigantic.t.plist\nt@{ver} version\nchk x\n"
             )
         };
         assert_eq!(
@@ -795,20 +843,21 @@ mod tests {
         );
         // a reload whose bootstrap fails every try fails the step, named by its target, not its script
         put_file("launchctl.bootstrap.code", "5");
-        let boot = "launchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.gigantic.t.plist\n";
+        let bootstrap_call =
+            "launchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.gigantic.t.plist\n";
         assert_eq!(
             run(&["--back"]),
             format!(
                 "1\nt: kick gui/$UID/dev.gigantic.t failed on 2; no second rollback\nt@2 setup\n{agent_print}launchctl print-disabled gui/$UID\nlaunchctl bootout gui/$UID/dev.gigantic.t\n{agent_print}{}",
-                boot.repeat(5)
+                bootstrap_call.repeat(5)
             )
         );
         rm("launchctl.bootstrap.code");
         rm("booted");
         repoint("3");
         // a disabled agent is never booted out: the kick is the kickstart it always was
-        let r = json!({"at": 0, "ok": true, "previous": "2", "smoke": [], "version": "3"});
-        fs::write(state_dir.join("t.json"), r.to_string()).unwrap();
+        let on_three = json!({"at": 0, "ok": true, "previous": "2", "smoke": [], "version": "3"});
+        fs::write(state_dir.join("t.json"), on_three.to_string()).unwrap();
         put_file(
             "launchctl.print-disabled.out",
             "\"dev.gigantic.t\" => disabled\n",
@@ -828,7 +877,7 @@ mod tests {
         put("1");
         code("chk@2.code");
         let rollback = steps("1");
-        fs::create_dir(state_dir.join("t.json.tmp")).unwrap();
+        fs::create_dir_all(state_dir.join("t.json.tmp")).unwrap();
         let unsaved = "t: ~/.local/state/hotswap/t.json: Is a directory (os error 21)";
         assert_eq!(
             run(&[]),
@@ -915,7 +964,7 @@ mod tests {
         put("1");
         fs::create_dir_all(ts.join("current.tmp/x")).unwrap();
         rm("chk.code");
-        let to = |v: &str| format!("current → {v}: File exists (os error 17)");
+        let to = |ver: &str| format!("current → {ver}: File exists (os error 17)");
         assert_eq!(
             run(&[]),
             format!(
@@ -954,8 +1003,8 @@ mod tests {
         assert_eq!(run(&[]), red("no previous version", &swap("2", "2")));
         assert_eq!(state(), r#""2" null false "chk x" "2""#);
         // a deliberate rollback that goes red stays there
-        let r = json!({"at": 0, "failed": "chk x", "ok": false, "previous": "1", "smoke": [], "version": "2"});
-        fs::write(state_dir.join("t.json"), r.to_string()).unwrap();
+        let red_two = json!({"at": 0, "failed": "chk x", "ok": false, "previous": "1", "smoke": [], "version": "2"});
+        fs::write(state_dir.join("t.json"), red_two.to_string()).unwrap();
         code("chk@1.code");
         assert_eq!(
             run(&["--back"]),
@@ -965,8 +1014,8 @@ mod tests {
             )
         );
         assert_eq!(state(), r#""1" "2" false "chk x" "2""#);
-        for f in ["chk@1.code", "chk.code", "chk@2.code", "chk@3.code"] {
-            rm(f);
+        for flag in ["chk@1.code", "chk.code", "chk@2.code", "chk@3.code"] {
+            rm(flag);
         }
 
         // another upgrade holds the lock: refused, and so is forget; --check reads on,
@@ -985,13 +1034,17 @@ mod tests {
 
         // a probe past its deadline is a red probe and its whole group dies; one whose background child
         // holds the pipe keeps its code
-        let setup = |t: &str, repo: &str, bin: &str| {
+        let setup = |name: &str, repo: &str, exported: &str| {
             assert_eq!(
-                go(t, &["setup"], &[]),
-                format!("0\n~/.local/bin/{bin}\n{}{}", fetch(t, repo, ""), print(t))
+                go(name, &["setup"], &[]),
+                format!(
+                    "0\n~/.local/bin/{exported}\n{}{}",
+                    fetch(name, repo, ""),
+                    print(name)
+                )
             );
             // unrecorded, so the next upgrade runs the steps on the installed version
-            fs::remove_file(state_dir.join(format!("{t}.json"))).unwrap();
+            fs::remove_file(state_dir.join(format!("{name}.json"))).unwrap();
         };
         // a packslip that hangs is killed with its group at the deadline, leaving no stage; each tool
         // has its own packslip dirs, so none waits on another's lock
@@ -1020,7 +1073,7 @@ mod tests {
             json!([{"code": 0, "output": "output held open past 1s", "probe": "sh -c sleep 3 & echo up"}, {"code": -1, "output": "timed out after 1s", "probe": late}])
         );
         thread::sleep(Duration::from_secs(2));
-        assert!(!p.join("m").exists() && !p.join("hung").exists());
+        assert!(!host.join("m").exists() && !host.join("hung").exists());
 
         // a missing command is a red probe, and a release keeping its binary deeper gets a link at its
         // top; an unwritable lock or record exits 2
@@ -1065,9 +1118,10 @@ mod tests {
             bare_up("", &fetch("bare", "x/bare", ""))
         );
         let hour = Duration::from_secs(3601);
-        let age = |h: &Path| {
-            let f = File::options().write(true).open(h).unwrap();
-            f.set_modified(std::time::SystemTime::now() - hour).unwrap();
+        let age = |hint: &Path| {
+            let file = File::options().write(true).open(hint).unwrap();
+            file.set_modified(SystemTime::now().checked_sub(hour).unwrap())
+                .unwrap();
         };
         age(&bare_hint);
         put_file("next", "3");
@@ -1083,11 +1137,14 @@ mod tests {
         let bare = "bare: ~/.local/state/hotswap/bare.";
         fs::remove_file(state_dir.join("bare.lock")).unwrap();
         fs::remove_file(state_dir.join("bare.json")).unwrap();
-        for f in ["bare.lock", "bare.json.tmp"] {
-            fs::create_dir(state_dir.join(f)).unwrap();
-            let o = go("bare", &[], &[]);
-            assert!(o.starts_with("2\n") && o.contains(bare), "{o}");
-            fs::remove_dir(state_dir.join("bare.lock")).ok();
+        for name in ["bare.lock", "bare.json.tmp"] {
+            fs::create_dir_all(state_dir.join(name)).unwrap();
+            let output = go("bare", &[], &[]);
+            assert!(
+                output.starts_with("2\n") && output.contains(bare),
+                "{output}"
+            );
+            fs::remove_dir(state_dir.join("bare.lock")).unwrap_or_default();
         }
 
         // forget drops what is the tool's — the upgrade agent it loaded from this HOME's plist, record,
@@ -1101,18 +1158,18 @@ mod tests {
             go("forget", &[], &[]),
             format!("0\n{t_print}launchctl bootout gui/$UID/dev.gigantic.t.upgrade\n")
         );
-        fs::remove_file(p.join("launchctl.print.out")).unwrap();
-        fs::remove_file(p.join("booted")).unwrap();
+        fs::remove_file(host.join("launchctl.print.out")).unwrap();
+        fs::remove_file(host.join("booted")).unwrap();
         // and with no launchctl, forget touches no agent
         assert_eq!(go("forget", &[], &no_launchctl), "0\n");
         assert!(!t_plist.exists());
-        for f in ["t.json", "t.latest", "t.lock"] {
-            assert!(!state_dir.join(f).exists());
+        for name in ["t.json", "t.latest", "t.lock"] {
+            assert!(!state_dir.join(name).exists());
         }
         assert!(!ts.exists() && !root.join("packslip/t").exists() && ps.exists());
         assert!(root.join("packslip/slow").is_dir());
 
-        migration(p, &exe, &launch, &norm);
+        migration(host, &exe, &launch, &norm);
     }
 
     /// The move off mise, as the OLD release drives it: tool `m`, mise's versions 1 (an old release,
@@ -1120,38 +1177,43 @@ mod tests {
     /// `$XDG_DATA_HOME/mise`; the shim execs mise's active version. An old tick bumps mise, then
     /// drains, runs `m setup` through the shim, kickstarts and smokes, and on red `mise use`s 1 and
     /// runs its setup.
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::single_call_fn,
+        reason = "one host walked through the move off mise in order; a split would be a helper called once, and inlining it into the suite would double it"
+    )]
     fn migration(
-        p: &Path,
+        host: &Path,
         exe: &dyn Fn(&Path, &str),
-        launch: &Launch,
+        launch: &Launch<'_>,
         norm: &dyn Fn(&str) -> String,
     ) {
-        let xdg = p.join("xdg");
+        let xdg = host.join("xdg");
         let installs = xdg.join("mise/installs/packslip-x-m");
-        let (shim, link) = (xdg.join("mise/shims/m"), p.join(".local/bin/m"));
-        let ms = p.join(".local/share/hotswap/m");
-        let agent = p.join("Library/LaunchAgents/dev.gigantic.m.upgrade.plist");
-        let agent_log = p.join("Library/Logs/dev.gigantic.m.upgrade.log");
-        let put_file = |name: &str, body: &str| fs::write(p.join(name), body).unwrap();
+        let (shim, link) = (xdg.join("mise/shims/m"), host.join(".local/bin/m"));
+        let ms = host.join(".local/share/hotswap/m");
+        let agent = host.join("Library/LaunchAgents/dev.gigantic.m.upgrade.plist");
+        let agent_log = host.join("Library/Logs/dev.gigantic.m.upgrade.log");
+        let put_file = |name: &str, body: &str| fs::write(host.join(name), body).unwrap();
         exe(
             &shim,
             &format!(
                 "#!/bin/sh\nexec \"{}/$(cat '{}/active')/m\" \"$@\"\n",
                 installs.display(),
-                p.display()
+                host.display()
             ),
         );
         let me = env::current_exe().unwrap();
-        let copy_me = |v: &str| {
-            fs::create_dir_all(installs.join(v)).unwrap();
-            fs::copy(&me, installs.join(v).join("m")).unwrap();
+        let copy_me = |version: &str| {
+            fs::create_dir_all(installs.join(version)).unwrap();
+            let _bytes = fs::copy(&me, installs.join(version).join("m")).unwrap();
         };
         copy_me("2");
         exe(
             &installs.join("1/m"),
             &format!(
                 "#!/bin/sh\necho \"m@1 $*\" >> '{0}/log'\nln -sfn '{1}' '{2}'\necho \"mise's\" > '{3}'\n",
-                p.display(),
+                host.display(),
                 shim.display(),
                 link.display(),
                 agent.display()
@@ -1170,42 +1232,41 @@ mod tests {
         };
         // the host as a mise install left it
         let on_mise = || {
-            fs::remove_dir_all(&ms).ok();
-            fs::remove_file(&link).ok();
+            fs::remove_dir_all(&ms).unwrap_or_default();
+            fs::remove_file(&link).unwrap_or_default();
             symlink(&shim, &link).unwrap();
             fs::write(&agent, "mise's\n").unwrap();
             // the old release's last green record, its shape unchanged
-            let r = json!({"at": 0, "ok": true, "smoke": [], "version": "1"});
-            fs::create_dir_all(p.join(".local/state/hotswap")).unwrap();
-            fs::write(p.join(".local/state/hotswap/m.json"), r.to_string()).unwrap();
+            let green = json!({"at": 0, "ok": true, "smoke": [], "version": "1"});
+            fs::create_dir_all(host.join(".local/state/hotswap")).unwrap();
+            fs::write(host.join(".local/state/hotswap/m.json"), green.to_string()).unwrap();
             put_file("active", "1");
             loaded(&shim, "not running");
         };
         let by_shim =
             |args: &[&str], envs: &[(&str, &str)]| launch(&mut Command::new(&shim), args, envs);
-        let xdg_env = [("XDG_DATA_HOME", &*xdg.to_string_lossy().into_owned())];
-        let xdg_env: Vec<(&str, &str)> = xdg_env.iter().map(|(k, v)| (*k, &**v)).collect();
+        let xdg_data = xdg.to_string_lossy().into_owned();
+        let xdg_env = [("XDG_DATA_HOME", xdg_data.as_str())];
         let mise_env = format!("{}", xdg.join("mise").display());
         // the waiter's own log, once it printed its outcome; a polled `print` repeated reads once
-        let waited = |n: usize| {
+        let waited = |count: usize| {
             for _ in 0..200 {
                 let lines = fs::read_to_string(&agent_log).unwrap_or_default();
-                if lines.lines().count() >= n {
+                if lines.lines().count() >= count {
                     break;
                 }
                 thread::sleep(Duration::from_millis(50));
             }
-            let mut log = norm(&fs::read_to_string(p.join("waiter.log")).unwrap_or_default());
-            fs::remove_file(p.join("waiter.log")).ok();
+            let raw = norm(&fs::read_to_string(host.join("waiter.log")).unwrap_or_default());
+            fs::remove_file(host.join("waiter.log")).unwrap_or_default();
             let mut seen: Vec<&str> = vec![];
-            for l in log.lines() {
-                if seen.last() != Some(&l) || !l.contains(" print ") {
-                    seen.push(l);
+            for line in raw.lines() {
+                if seen.last() != Some(&line) || !line.contains(" print ") {
+                    seen.push(line);
                 }
             }
-            log = seen.join("\n");
             (
-                log,
+                seen.join("\n"),
                 norm(&fs::read_to_string(&agent_log).unwrap_or_default()),
             )
         };
@@ -1215,23 +1276,60 @@ mod tests {
         );
         let reloaded = "hotswap: gui/$UID/dev.gigantic.m.upgrade reloaded from ~/Library/LaunchAgents/dev.gigantic.m.upgrade.plist\n";
         let versions = || {
-            let mut v = (fs::read_dir(&ms).unwrap().flatten())
-                .map(|e| e.file_name().to_string_lossy().into_owned())
+            let mut names = (fs::read_dir(&ms).unwrap().flatten())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
                 .collect::<Vec<_>>();
-            v.sort();
+            names.sort();
             format!(
                 "{} → {}",
-                v.join(" "),
+                names.join(" "),
                 fs::read_link(ms.join("current")).unwrap().display()
             )
         };
-        let plist = hotswap_plist(p);
+        // `agent_plist("m", "m")` under `host`, escaped as the crate escapes it
+        let plist = {
+            let home = host.display().to_string().replace('&', "&amp;");
+            let home = home.replace('<', "&lt;").replace('>', "&gt;");
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.gigantic.m.upgrade</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{home}/.local/bin/m</string>
+    <string>upgrade</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key><string>{home}</string>
+    <key>PATH</key><string>{home}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StartInterval</key><integer>900</integer>
+  <key>RunAtLoad</key><false/>
+  <key>ProcessType</key><string>Background</string>
+  <key>StandardOutPath</key><string>{home}/Library/Logs/dev.gigantic.m.upgrade.log</string>
+  <key>StandardErrorPath</key><string>{home}/Library/Logs/dev.gigantic.m.upgrade.log</string>
+</dict>
+</plist>
+"#
+            )
+        };
         let record = || {
-            let r: Value =
-                serde_json::from_slice(&fs::read(p.join(".local/state/hotswap/m.json")).unwrap())
-                    .unwrap();
-            let f = |k: &str| r[k].to_string();
-            [f("version"), f("previous"), f("ok"), f("held"), f("red")].join(" ")
+            let state: Value = serde_json::from_slice(
+                &fs::read(host.join(".local/state/hotswap/m.json")).unwrap(),
+            )
+            .unwrap();
+            let field = |key: &str| state[key].to_string();
+            [
+                field("version"),
+                field("previous"),
+                field("ok"),
+                field("held"),
+                field("red"),
+            ]
+            .join(" ")
         };
         let smoke = "chk m\n";
         let mm = format!("~/.local/bin/m\n{print}\n");
@@ -1245,7 +1343,7 @@ mod tests {
         fs::set_permissions(installs.join("0/m"), fs::Permissions::from_mode(0o000)).unwrap();
         put_file("active", "2");
         assert!(by_shim(&["setup"], &xdg_env).starts_with("2\nm: cp: "));
-        fs::read_link(ms.join("current")).unwrap_err();
+        let _unlinked = fs::read_link(ms.join("current")).unwrap_err();
         fs::remove_dir_all(installs.join("0")).unwrap();
 
         // green: the new release's setup, run through the shim inside the old tick, moves the host —
@@ -1256,19 +1354,19 @@ mod tests {
         put_file("once", "");
         put_file("active", "2");
         let mut other = Command::new("sleep").arg("30").spawn().unwrap();
-        let reload_pid = p.join(".local/state/hotswap/m.reload");
+        let reload_pid = host.join(".local/state/hotswap/m.reload");
         fs::write(&reload_pid, other.id().to_string()).unwrap();
         assert_eq!(by_shim(&["setup"], &xdg_env), format!("0\n{mm}"));
         other.kill().unwrap();
-        other.wait().unwrap();
-        let (log, outcome) = waited(1);
+        let _status = other.wait().unwrap();
+        let (first_log, first_outcome) = waited(1);
         assert_eq!(
-            log,
+            first_log,
             format!(
                 "{reload}\nlaunchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.gigantic.m.upgrade.plist"
             )
         );
-        assert_eq!(outcome, reloaded.to_owned());
+        assert_eq!(first_outcome, reloaded.to_owned());
         assert_eq!(versions(), "1 2 current → 2");
         // recorded as the move made it: 2 running, mise's 1 the rollback target
         assert_eq!(record(), r#""2" "1" true false null"#);
@@ -1281,9 +1379,9 @@ mod tests {
         loaded(&shim, "not running");
         put_file("launchctl.bootstrap.code", "5");
         assert_eq!(from_layout(&["setup"]), format!("0\n{mm}"));
-        let (_, outcome) = waited(2);
+        let (_, second_outcome) = waited(2);
         let failed = "hotswap: gui/$UID/dev.gigantic.m.upgrade not reloaded from ~/Library/LaunchAgents/dev.gigantic.m.upgrade.plist after 5 tries: bootstrap out\n";
-        assert_eq!(outcome, format!("{reloaded}{failed}"));
+        assert_eq!(second_outcome, format!("{reloaded}{failed}"));
         // the waiter drops its pid file just after its last line
         for _ in 0..100 {
             if !reload_pid.exists() {
@@ -1309,9 +1407,9 @@ mod tests {
             "\"dev.gigantic.m.upgrade\" => disabled\n",
         );
         assert_eq!(from_layout(&["setup"]), format!("0\n{mm}{disabled}"));
-        fs::remove_file(p.join("launchctl.print-disabled.out")).unwrap();
+        fs::remove_file(host.join("launchctl.print-disabled.out")).unwrap();
         // unloaded, not disabled: the next setup loads it, once
-        fs::remove_file(p.join("launchctl.bootstrap.code")).unwrap();
+        fs::remove_file(host.join("launchctl.bootstrap.code")).unwrap();
         assert_eq!(from_layout(&["setup"]), format!("0\n{mm}{disabled}{boot}"));
         // loaded from the current plist: nothing
         loaded(&link, "not running");
@@ -1320,7 +1418,7 @@ mod tests {
         // loaded from the current plist under a managed launch constraint: the waiter reloads it,
         // after its running job ends, since only a bootout and bootstrap drops the constraint
         let constrained = |state: &str| {
-            let out = fs::read_to_string(p.join("launchctl.print.out")).unwrap();
+            let out = fs::read_to_string(host.join("launchctl.print.out")).unwrap();
             put_file(
                 "launchctl.print.out",
                 &format!("{out}state = {state}\nproperties = managed LWCR\n"),
@@ -1330,7 +1428,7 @@ mod tests {
         constrained("running");
         assert_eq!(from_layout(&["setup"]), format!("0\n{mm}"));
         for _ in 0..200 {
-            let seen = fs::read_to_string(p.join("waiter.log")).unwrap_or_default();
+            let seen = fs::read_to_string(host.join("waiter.log")).unwrap_or_default();
             if seen.lines().count() >= 2 {
                 break;
             }
@@ -1338,16 +1436,19 @@ mod tests {
         }
         // still running: the waiter has only looked
         assert!(
-            !fs::read_to_string(p.join("waiter.log"))
+            !fs::read_to_string(host.join("waiter.log"))
                 .unwrap()
                 .contains("bootout")
         );
         assert!(reload_pid.exists());
         loaded(&link, "not running");
         constrained("not running");
-        let (log, outcome) = waited(4);
-        assert_eq!(log, reload);
-        assert_eq!(outcome, format!("{reloaded}{failed}{refused}{reloaded}"));
+        let (fourth_log, fourth_outcome) = waited(4);
+        assert_eq!(fourth_log, reload);
+        assert_eq!(
+            fourth_outcome,
+            format!("{reloaded}{failed}{refused}{reloaded}")
+        );
         loaded(&link, "not running");
         fs::write(&agent_log, "").unwrap();
         // the next tick, the agent on the link: no mise, nothing reloads, no swap onto the running 2
@@ -1415,20 +1516,20 @@ mod tests {
             ("MISE_DATA_DIR", &*mise_env),
             ("MANIFEST", &drain.to_string()),
         ];
-        let refused = by_shim(&["upgrade"], &drain);
+        let drain_refused = by_shim(&["upgrade"], &drain);
         assert!(
-            refused.starts_with("1\nm: false refused; nothing swapped\n"),
-            "{refused}"
+            drain_refused.starts_with("1\nm: false refused; nothing swapped\n"),
+            "{drain_refused}"
         );
         assert_eq!(record(), r#""1" null true null null"#);
-        waited(1);
+        drop(waited(1));
         let next = by_shim(&["upgrade"], &[("MISE_DATA_DIR", &mise_env)]);
         assert!(
             next.starts_with("0\nm 2: green, 1 smoke probes\n"),
             "{next}"
         );
         // both ticks reloaded the agent off the shim: wait both out
-        waited(2);
+        drop(waited(2));
 
         // smoke red, so the old tick `mise use`s 1, whose setup puts the link and the plist back on
         // the shim; the waiter, waiting out the old tick, loads the plist on disk: the old world,
@@ -1452,14 +1553,14 @@ mod tests {
         // onto 1 — mise's copy of a pre-hotswap release — setting mise's active version back to 1
         // before 1's setup puts the link and the plist on the shim, so the shim runs 1, not red 2
         exe(
-            &p.join("bin/mise"),
+            &host.join("bin/mise"),
             &format!(
                 "#!/bin/sh\necho \"mise $*\" >> '{0}/log'\n[ -e '{0}/mise.code' ] && echo 'mise: use refused' >&2 && exit 1\n[ \"$1\" = use ] && echo \"${{3##*@}}\" > '{0}/active'\nexit 0\n",
-                p.display()
+                host.display()
             ),
         );
         let active = || {
-            fs::read_to_string(p.join("active"))
+            fs::read_to_string(host.join("active"))
                 .unwrap()
                 .trim()
                 .to_owned()
@@ -1476,7 +1577,7 @@ mod tests {
                 && rolled.contains("\nmise use -g packslip:x/m@1\nm@1 setup\n"),
             "{rolled}"
         );
-        waited(1);
+        drop(waited(1));
         loaded(&link, "not running");
         assert_eq!(versions(), "1 2 current → 1");
         assert_eq!(active(), "1");
@@ -1494,11 +1595,11 @@ mod tests {
         stuck.starts_with("1\nm: chk m failed; rolled back to 1, but mise still runs 2: mise use -g packslip:x/m@1 failed: mise: use refused\n"),
         "{stuck}"
     );
-        waited(1);
+        drop(waited(1));
         loaded(&link, "not running");
         assert_eq!(record(), r#""1" null false false "2""#);
         assert_eq!(active(), "2");
-        fs::remove_file(p.join("mise.code")).unwrap();
+        fs::remove_file(host.join("mise.code")).unwrap();
         // had mise kept 2 (its `use` failing), the shim's 2 never moves `current` onto itself: red,
         // it is held, and --retry takes it again deliberately
         put_file("active", "2");
@@ -1509,7 +1610,7 @@ mod tests {
             by_shim(&["upgrade"], &mise),
             format!("1\nm: 2 is red; waiting for a newer release\n{m_latest}")
         );
-        fs::remove_file(p.join("chk.m@2.code")).unwrap();
+        fs::remove_file(host.join("chk.m@2.code")).unwrap();
         put_file("next", "2");
         let retried = by_shim(&["upgrade", "--retry"], &mise);
         assert!(
@@ -1524,16 +1625,16 @@ mod tests {
         back.starts_with("1\nm: rolled back to 1, but mise still runs 2: mise use -g packslip:x/m@1 failed: mise: use refused\n"),
         "{back}"
     );
-        let smoke: Value =
-            serde_json::from_slice(&fs::read(p.join(".local/state/hotswap/m.json")).unwrap())
+        let saved: Value =
+            serde_json::from_slice(&fs::read(host.join(".local/state/hotswap/m.json")).unwrap())
                 .unwrap();
         assert_eq!(
-            (&smoke["smoke"][0]["probe"], &smoke["smoke"][0]["code"]),
+            (&saved["smoke"][0]["probe"], &saved["smoke"][0]["code"]),
             (&json!("mise use -g packslip:x/m@1"), &json!(1))
         );
         assert_eq!(record(), r#""1" "2" false false "2""#);
         assert_eq!(versions(), "1 2 current → 1");
-        fs::remove_file(p.join("mise.code")).unwrap();
+        fs::remove_file(host.join("mise.code")).unwrap();
         // the loop closes: back on mise, the old release's tick bumps mise to 3 and runs 3's setup
         // through the shim, which moves the host onto 3 past the stale 2
         copy_me("3");
@@ -1558,14 +1659,14 @@ mod tests {
         );
         assert_eq!(versions(), "3 4 current → 4");
         // a rollback onto 3, which links the crate though mise holds it, leaves mise's pin alone
-        let back = launch(
+        let back_three = launch(
             &mut Command::new(ms.join("3/m")),
             &["upgrade", "--back"],
             &[],
         );
         assert!(
-            back.starts_with("0\nm 3: green") && !back.contains("mise use"),
-            "{back}"
+            back_three.starts_with("0\nm 3: green") && !back_three.contains("mise use"),
+            "{back_three}"
         );
         let again = launch(
             &mut Command::new(ms.join("3/m")),
@@ -1573,36 +1674,5 @@ mod tests {
             &[],
         );
         assert!(!again.contains("needs mise"), "{again}");
-    }
-
-    /// `agent_plist("m", "m")` under `p`, escaped as the crate escapes it.
-    fn hotswap_plist(p: &Path) -> String {
-        let home = p.display().to_string().replace('&', "&amp;");
-        let home = home.replace('<', "&lt;").replace('>', "&gt;");
-        format!(
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>dev.gigantic.m.upgrade</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>{home}/.local/bin/m</string>
-    <string>upgrade</string>
-  </array>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>HOME</key><string>{home}</string>
-    <key>PATH</key><string>{home}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-  </dict>
-  <key>StartInterval</key><integer>900</integer>
-  <key>RunAtLoad</key><false/>
-  <key>ProcessType</key><string>Background</string>
-  <key>StandardOutPath</key><string>{home}/Library/Logs/dev.gigantic.m.upgrade.log</string>
-  <key>StandardErrorPath</key><string>{home}/Library/Logs/dev.gigantic.m.upgrade.log</string>
-</dict>
-</plist>
-"#
-        )
     }
 }
