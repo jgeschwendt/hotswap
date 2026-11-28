@@ -6,10 +6,10 @@ use std::{
     env,
     error::Error,
     fs::{self, File},
-    io::{self, Read, Write, pipe},
+    io::{self, Read as _, Write as _, pipe},
     os::unix::{
-        fs::{PermissionsExt, symlink},
-        process::{CommandExt, ExitStatusExt},
+        fs::{PermissionsExt as _, symlink},
+        process::{CommandExt as _, ExitStatusExt as _},
     },
     path::{Path, PathBuf},
     process::{self, Command, Stdio},
@@ -189,7 +189,8 @@ fn relink(to: &Path, at: &Path) -> io::Result<()> {
     let tmp = at.with_extension("tmp");
     fs::remove_file(&tmp).ok();
     fs::create_dir_all(at.parent().unwrap_or(at))?;
-    symlink(to, &tmp).and_then(|()| fs::rename(&tmp, at))
+    let () = symlink(to, &tmp)?;
+    fs::rename(&tmp, at)
 }
 
 /// Whether version `a` is above `b`, compared part by numeric part.
@@ -349,7 +350,8 @@ fn place(stage: &Path, rel: &Path, bin: &str, dest: &Path) -> io::Result<()> {
     if rel != Path::new(bin) {
         symlink(rel, stage.join(bin))?;
     }
-    fs::create_dir_all(dest.parent().unwrap_or(dest)).and_then(|()| fs::rename(stage, dest))
+    let () = fs::create_dir_all(dest.parent().unwrap_or(dest))?;
+    fs::rename(stage, dest)
 }
 
 /// The tool's own packslip dirs, `<root>/packslip/<tool>/`: its `state`, `config`, `data`, `bin`
