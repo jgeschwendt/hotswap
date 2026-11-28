@@ -88,7 +88,10 @@ reload "$0" "$1" "$2"; r=$?; rm -f "$3"; exit $r"#
 
 /// What a tool runs around its swap, and where its releases come from; every field may be empty.
 #[derive(Debug, Default, Deserialize)]
-#[non_exhaustive]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "consumers build it with a struct literal over Manifest::default()"
+)]
 #[serde(default)]
 pub struct Manifest {
     /// Launchd labels kickstarted once setup ran; the tool's own upgrade agent never is.
