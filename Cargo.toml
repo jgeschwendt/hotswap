@@ -1,6 +1,8 @@
 [package]
+categories = ["development-tools"]
 description = "hotswap — the `upgrade` verb inside each gigantic tool: packslip verifies and unpacks each release into hotswap's version dirs; hotswap drains, swaps, smokes, then settles or rolls back"
 edition = "2024"
+keywords = ["hotswap", "launchd", "packslip", "upgrade"]
 # SPDX id, not `license-file`: crates.io and dependency scanners read `license`.
 license = "PolyForm-Noncommercial-1.0.0"
 name = "hotswap"
