@@ -6,16 +6,22 @@
 hk = "2.5.0"
 rust = "1.94.0"
 
+# one trace per run: `check` is the root floodgate span, `check:steps` its children, each
+# step a span (.mise/tasks/span); plain when floodgate is not installed
 [tasks.check]
 description = "the gate hk's pre-push runs: fmt, clippy, 100 % line coverage, the stele graph"
+run = "mise run span -- check -- mise run check:steps"
+
+[tasks."check:steps"]
+description = "the steps of check, each a floodgate span"
 run = [
-  "cargo fmt --check",
-  "cargo clippy --all-targets -- -D warnings",
+  "mise run span -- fmt -- cargo fmt --check",
+  "mise run span -- clippy -- cargo clippy --all-targets -- -D warnings",
   { task = "cover" },
-  "stele check",
-  "stele emit --check",
+  "mise run span -- stele.check -- stele check",
+  "mise run span -- stele.emit -- stele emit --check",
 ]
 
 [tasks.cover]
 description = "the end-to-end suite under llvm-cov; anything under 100 % of lines fails"
-run = "cargo llvm-cov --fail-under-lines 100"
+run = "mise run span -- cover -- cargo llvm-cov --fail-under-lines 100"
