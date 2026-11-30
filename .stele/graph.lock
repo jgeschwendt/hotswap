@@ -3,42 +3,42 @@
   "landmarks": {
     "bifrost": {
       "file": "docs/index.html",
-      "line": 510,
+      "line": 511,
       "node": "docs"
     },
     "contract": {
       "file": "docs/index.html",
-      "line": 448,
+      "line": 449,
       "node": "docs"
     },
     "install": {
       "file": "docs/index.html",
-      "line": 109,
+      "line": 110,
       "node": "docs"
     },
     "mechanism": {
       "file": "docs/index.html",
-      "line": 358,
+      "line": 359,
       "node": "docs"
     },
     "next": {
       "file": "docs/index.html",
-      "line": 553,
+      "line": 572,
       "node": "docs"
     },
     "non-goals": {
       "file": "docs/index.html",
-      "line": 539,
+      "line": 540,
       "node": "docs"
     },
     "release": {
       "file": "docs/index.html",
-      "line": 74,
+      "line": 75,
       "node": "docs"
     },
     "why": {
       "file": "docs/index.html",
-      "line": 60,
+      "line": 61,
       "node": "docs"
     }
   },
