@@ -1333,6 +1333,7 @@ mod tests {
         };
         let smoke = "chk m\n";
         let mm = format!("~/.local/bin/m\n{print}\n");
+        let disabled = "launchctl print-disabled gui/$UID\n";
         // once no version on disk predates the crate, a green says, once, here and in the agent's
         // log, that mise's copy can go
         let freed = "m: no version here needs mise any more; run `mise unuse -g packslip:x/m` to drop mise's copy\n";
@@ -1356,7 +1357,7 @@ mod tests {
         let mut other = Command::new("sleep").arg("30").spawn().unwrap();
         let reload_pid = host.join(".local/state/hotswap/m.reload");
         fs::write(&reload_pid, other.id().to_string()).unwrap();
-        assert_eq!(by_shim(&["setup"], &xdg_env), format!("0\n{mm}"));
+        assert_eq!(by_shim(&["setup"], &xdg_env), format!("0\n{mm}{disabled}"));
         other.kill().unwrap();
         let _status = other.wait().unwrap();
         let (first_log, first_outcome) = waited(1);
@@ -1378,7 +1379,7 @@ mod tests {
         let from_layout = |args: &[&str]| launch(&mut Command::new(ms.join("2/m")), args, &[]);
         loaded(&shim, "not running");
         put_file("launchctl.bootstrap.code", "5");
-        assert_eq!(from_layout(&["setup"]), format!("0\n{mm}"));
+        assert_eq!(from_layout(&["setup"]), format!("0\n{mm}{disabled}"));
         let (_, second_outcome) = waited(2);
         let failed = "hotswap: gui/$UID/dev.gigantic.m.upgrade not reloaded from ~/Library/LaunchAgents/dev.gigantic.m.upgrade.plist after 5 tries: bootstrap out\n";
         assert_eq!(second_outcome, format!("{reloaded}{failed}"));
@@ -1392,7 +1393,6 @@ mod tests {
         assert!(!reload_pid.exists());
         let boot =
             "launchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.gigantic.m.upgrade.plist\n";
-        let disabled = "launchctl print-disabled gui/$UID\n";
         // not loaded, not disabled: ensure loads it; a refused load is one line, here and in the
         // agent's log, and setup goes on
         let refused = "hotswap: gui/$UID/dev.gigantic.m.upgrade not loaded from ~/Library/LaunchAgents/dev.gigantic.m.upgrade.plist: bootstrap err\n";
@@ -1424,9 +1424,19 @@ mod tests {
                 &format!("{out}state = {state}\nproperties = managed LWCR\n"),
             );
         };
+        // the same, disabled: left alone — no waiter, whose bootstrap launchd would refuse
+        loaded(&link, "not running");
+        constrained("not running");
+        put_file(
+            "launchctl.print-disabled.out",
+            "\"dev.gigantic.m.upgrade\" => disabled\n",
+        );
+        assert_eq!(from_layout(&["setup"]), format!("0\n{mm}{disabled}"));
+        assert!(!reload_pid.exists());
+        fs::remove_file(host.join("launchctl.print-disabled.out")).unwrap();
         loaded(&link, "not running");
         constrained("running");
-        assert_eq!(from_layout(&["setup"]), format!("0\n{mm}"));
+        assert_eq!(from_layout(&["setup"]), format!("0\n{mm}{disabled}"));
         for _ in 0..200 {
             let seen = fs::read_to_string(host.join("waiter.log")).unwrap_or_default();
             if seen.lines().count() >= 2 {
@@ -1498,7 +1508,7 @@ mod tests {
         let stranded = by_shim(&["upgrade"], &[("MISE_DATA_DIR", &mise_env)]);
         assert_eq!(
             stranded,
-            format!("0\nm 2: green, 1 smoke probes\n{print}\n{m_latest}{print}\n{smoke}")
+            format!("0\nm 2: green, 1 smoke probes\n{print}\n{disabled}{m_latest}{print}\n{smoke}")
         );
         assert_eq!(versions(), "1 2 current → 2");
         assert_eq!(fs::read_link(&link).unwrap(), ms.join("current/m"));
@@ -1538,7 +1548,7 @@ mod tests {
         fs::write(&agent_log, "").unwrap();
         loaded(&shim, "running");
         put_file("active", "2");
-        assert_eq!(by_shim(&["setup"], &xdg_env), format!("0\n{mm}"));
+        assert_eq!(by_shim(&["setup"], &xdg_env), format!("0\n{mm}{disabled}"));
         put_file("active", "1");
         assert_eq!(by_shim(&["setup"], &[]), "0\nm@1 setup\n");
         loaded(&shim, "not running");
@@ -1603,7 +1613,7 @@ mod tests {
         // had mise kept 2 (its `use` failing), the shim's 2 never moves `current` onto itself: red,
         // it is held, and --retry takes it again deliberately
         put_file("active", "2");
-        assert_eq!(by_shim(&["setup"], &mise), format!("0\n{mm}"));
+        assert_eq!(by_shim(&["setup"], &mise), format!("0\n{mm}{disabled}"));
         assert_eq!(versions(), "1 2 current → 1");
         put_file("tag", "2");
         assert_eq!(
@@ -1639,7 +1649,7 @@ mod tests {
         // through the shim, which moves the host onto 3 past the stale 2
         copy_me("3");
         put_file("active", "3");
-        assert_eq!(by_shim(&["setup"], &mise), format!("0\n{mm}"));
+        assert_eq!(by_shim(&["setup"], &mise), format!("0\n{mm}{disabled}"));
         assert_eq!(versions(), "1 2 3 current → 3");
         assert_eq!(fs::read_link(&link).unwrap(), ms.join("current/m"));
         // recorded with 1, the version it left, as previous, and 2's hold kept; 4 green prunes 1, the
