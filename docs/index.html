@@ -63,13 +63,11 @@
   <header>
     <h2 class="h2">Why</h2>
   </header>
-  <p>The gigantic tools — grove, sandman, stele, routines, voice, bifrost, … — are independent
-    primitives. bifrost, the desktop app, plugs them into one UI the way mise plugs in runtimes:
-    install one and its UI appears — a routines tab, sandman's report page. A remote Mac runs the
-    night shift and needs the releases the dev box gets.</p>
-  <p>jdx tooling first: jdx's standalone <a class="link" href="https://packslip.dev">packslip</a>
-    CLI — "a vendor-neutral signed release manifest" — verifies and unpacks a release. It keeps no
-    versions side by side and swaps nothing on a host where the tool is running: hotswap.</p>
+  <p>The gigantic tools — grove, rift, routines, sandman — are independent primitives that
+    bifrost plugs into one UI, and every host running one follows its releases unattended.</p>
+  <p>jdx's <a class="link" href="https://packslip.dev">packslip</a> CLI verifies and unpacks a
+    release. It keeps no versions side by side and swaps nothing under a running tool: that is
+    hotswap.</p>
 </section>
 
 <!-- ※ release -->
@@ -83,19 +81,16 @@
       every host follows one line.</li>
     <li><strong>versions are <code class="code">YYYY.M.N</code></strong> — mise's calendar form,
       N the count of the month's earlier <code class="code">v*</code> tags, so a month opens at
-      <code class="code">.0</code> (<code class="code">2026.11.0</code>). packslip requires semver;
-      four-part dates do not parse.</li>
-    <li><strong>the release job</strong> builds <code class="code">&lt;bin&gt;-&lt;target&gt;.tar.gz</code>
-      for <code class="code">aarch64-apple-darwin</code> (routines adds
-      <code class="code">x86_64-unknown-linux-gnu</code> for its CI tick), then runs
-      <code class="code">jdx/packslip@v1</code> with <code class="code">artifacts</code>,
-      <code class="code">bin</code> (the name an install exports: routines'
-      <code class="code">routine</code>), <code class="code">tag</code> and
+      <code class="code">.0</code> (<code class="code">2026.11.0</code>).</li>
+    <li><strong>the release workflow</strong> builds <code class="code">&lt;bin&gt;-&lt;target&gt;.tar.gz</code>
+      on macOS for <code class="code">aarch64-apple-darwin</code> (routines adds
+      <code class="code">x86_64-unknown-linux-gnu</code> for its CI tick), then on Linux creates
+      the release and runs <code class="code">jdx/packslip</code>, pinned by sha, with
+      <code class="code">artifacts</code>, <code class="code">bin</code> (the name an install
+      exports: routines' <code class="code">routine</code>), <code class="code">tag</code> and
       <code class="code">version</code>: it attests the archives and signs
-      <code class="code">packslip.sigstore.json</code> with the workflow identity.</li>
-    <li><strong>private repos</strong> — whether <code class="code">packslip install</code>
-      fetches private assets is unverified (2026-11-01 · no private tool release on packslip
-      yet).</li>
+      <code class="code">packslip.sigstore.json</code> with the workflow identity. Signing stays
+      off macOS runners, whose clock skew fails Sigstore's verify.</li>
     <li><strong>a signed release list</strong> — <code class="code">.well-known/packslip.json</code>
       may recommend or withdraw a version.</li>
   </ul>
@@ -103,20 +98,16 @@
   attestations: write   <span class="snippet-note"># packslip attests each archive</span>
   contents: write       <span class="snippet-note"># upload release assets</span>
   id-token: write       <span class="snippet-note"># keyless sigstore, the workflow identity</span></pre>
-  <p class="docs-note plan-note-after">The two-job form builds and uploads in one job and keeps
-    the packslip job at <code class="code">contents: read</code>.</p>
+  <p class="docs-note plan-note-after">The build job narrows itself to
+    <code class="code">contents: read</code>.</p>
 </section>
 
 <!-- ※ install -->
 <section class="docs-section" id="install" data-component="install">
   <header>
     <h2 class="h2">Install and upgrade</h2>
-    <p class="docs-note">A consumer of our tools needs no mise (owner, 2026-11-17, reversing
-      2026-10-30's "Components stay on the machine's mise"): packslip verifies and unpacks,
-      hotswap owns the versions, and a tool installs and upgrades with nothing else on the
-      machine. Trigger: on a Mac with mise 2026.8.5, which has no packslip backend, bifrost showed
-      <code class="code">mise ERROR [jgeschwendt/grove] plugin not installed</code> for grove,
-      routines and sandman.</p>
+    <p class="docs-note">A consumer needs no mise: packslip verifies and unpacks, hotswap owns
+      the versions, and a tool installs and upgrades with nothing else on the machine.</p>
   </header>
   <figure class="figure">
     <div class="chart-frame" id="flow">
@@ -174,7 +165,7 @@
     <table data-table>
       <thead><tr><th>job</th><th>how</th></tr></thead>
       <tbody>
-        <tr><td>install</td><td><code class="code">hotswap::install(tool, &amp;m)</code>, for bifrost (next) or a bare bootstrap: packslip bootstrapped if absent, the latest installed into the layout, then <code class="code">&lt;tool&gt; setup</code>, whose <code class="code">hotswap::ensure</code> points <code class="code">current</code> and <code class="code">~/.local/bin/&lt;bin&gt;</code> at it and records it; a failed setup leaves the record unverified (not <code class="code">ok</code>, <code class="code">failed</code> the setup, nothing red), so the next tick runs the steps again</td></tr>
+        <tr><td>install</td><td><code class="code">hotswap::install(tool, &amp;m)</code>, for bifrost's Components or a bare bootstrap: <code class="code">ensure</code> bootstraps packslip if absent, installs the latest into the layout, points <code class="code">current</code> and <code class="code">~/.local/bin/&lt;bin&gt;</code> at it and records it, then the manifest's <code class="code">setup</code> runs; a failed setup leaves the record unverified (not <code class="code">ok</code>, <code class="code">failed</code> the setup, nothing red), so the next tick runs the steps again. Exit 0 installed, 1 setup failed, 2 unable</td></tr>
         <tr><td>active version</td><td>the target of <code class="code">&lt;root&gt;/&lt;tool&gt;/current</code>; the record is its cache</td></tr>
         <tr><td>latest</td><td><code class="code">curl -q -fsSIL -w %{url_effective} https://github.com/&lt;repo&gt;/releases/latest</code> → <code class="code">…/tag/v&lt;V&gt;</code>, a renamed repo's 301 followed and <code class="code">~/.curlrc</code> ignored: only "anything newer than current?"; packslip chooses the version</td></tr>
         <tr><td>fetch, verify</td><td><code class="code">packslip install github.com/&lt;repo&gt; --pin &lt;signer&gt; --install-dir &lt;root&gt;/packslip/&lt;tool&gt;/stage --bin-dir &lt;root&gt;/packslip/&lt;tool&gt;/bin</code>, killed with its process group past the manifest's <code class="code">fetch_timeout</code> (600 s)</td></tr>
@@ -195,37 +186,32 @@
     <li><strong>packslip, as probed</strong> (v1.11.4, macOS arm64, 2026-11-17) — verifies
       <code class="code">packslip.sigstore.json</code> (a Sigstore bundle over an in-toto
       statement, predicate <code class="code">https://packslip.dev/release/v1</code>), size and
-      sha256, then unpacks: ≈3 s for grove. Without <code class="code">--install-dir</code> it
-      keeps one tree per project, so hotswap installs into a stage and moves the tree to
-      <code class="code">&lt;root&gt;/&lt;tool&gt;/&lt;V&gt;/</code>, where it runs. No list, latest, upgrade, uninstall or
-      JSON; <code class="code">install</code> always refetches (≈4 GitHub API calls and the
-      archive), never retries, and fails hard on a 403 or a network error. It reads
+      sha256, then unpacks. Without <code class="code">--install-dir</code> it keeps one tree per
+      project, so hotswap installs into a stage and moves the tree to
+      <code class="code">&lt;root&gt;/&lt;tool&gt;/&lt;V&gt;/</code>, where it runs. No list, latest,
+      upgrade, uninstall or JSON; <code class="code">install</code> always refetches, never
+      retries, and fails hard on a 403 or a network error. It reads
       <code class="code">XDG_STATE_HOME</code>, <code class="code">XDG_CONFIG_HOME</code> and
-      <code class="code">XDG_DATA_HOME</code> (not <code class="code">XDG_CACHE_HOME</code> or
-      <code class="code">TMPDIR</code>), and holds blocking locks on its state, bin and install
-      dirs for a whole install, whose download may run 24 h on a trickle. hotswap points all three
-      into the tool's own <code class="code">&lt;root&gt;/packslip/&lt;tool&gt;/</code>, so neither
-      the user's packslip use nor another tool's stalled install touches or blocks ours (run
-      2026-11-17: grove and routines alone 6.1 s and 5.2 s, together 4.6 s), and kills the call at
-      a deadline; an admin's <code class="code">/etc/packslip/pins.d</code> can only narrow it.
-      No minimum release age.</li>
+      <code class="code">XDG_DATA_HOME</code>, and holds blocking locks on its state, bin and
+      install dirs for a whole install. hotswap points all three into the tool's own
+      <code class="code">&lt;root&gt;/packslip/&lt;tool&gt;/</code>, so neither the user's packslip
+      use nor another tool's stalled install touches or blocks ours, and kills the call at a
+      deadline; an admin's <code class="code">/etc/packslip/pins.d</code> can only narrow it.</li>
     <li><strong>packslip itself</strong> — pinned by a constant in the crate, its version and a
-      sha256 per platform from jdx's published install script (each checked by download,
-      2026-11-17); a hotswap change bumps it. Its sha256 is checked before each use
-      (<code class="code">shasum -a 256</code>, which every macOS ships;
+      sha256 per platform from jdx's published install script; a hotswap change bumps it. Its
+      sha256 is checked before each use (<code class="code">shasum -a 256</code> on macOS,
       <code class="code">sha256sum</code> on Linux); absent or wrong, hotswap fetches
       <code class="code">https://packslip.dev/v1.11.4/packslip-v1.11.4-&lt;platform&gt;</code> with
-      <code class="code">curl -q</code> into a temp file of its own pid, checks it, fsyncs it and
+      <code class="code">curl -q</code> into a temp file named for its pid, checks it, fsyncs it and
       renames it to <code class="code">&lt;root&gt;/packslip/1.11.4/packslip</code>, so two tools
-      bootstrapping at once never run a half-written binary (run 2026-11-17: grove and routines
-      together); never one found on PATH.
-      Platforms: darwin-arm64, linux-arm64, linux-x64. Intel Macs are unsupported: an install or
-      upgrade there says so in one line.</li>
+      bootstrapping at once never run a half-written binary; never one found on PATH.
+      Platforms: darwin-arm64, linux-arm64, linux-x64; anywhere else (an Intel Mac) an install or
+      upgrade says so in one line.</li>
     <li><strong>the signer</strong> — each tool's manifest carries its
       <code class="code">ps1_…</code> fingerprint and every install passes it as
-      <code class="code">--pin</code>; a release signed otherwise is refused (run 2026-11-17:
-      <code class="code">signer does not match constraint 0's signer fingerprints</code>). No
-      reliance on first-use memory.</li>
+      <code class="code">--pin</code>; a release signed otherwise is refused
+      (<code class="code">signer does not match constraint 0's signer fingerprints</code>), with
+      no reliance on first-use memory.</li>
     <li><strong>the version</strong> — packslip chooses it: the redirect only answers "anything
       newer than current?" and keeps a tick off the API. On yes, <code class="code">packslip
       install</code> runs without <code class="code">--version</code>, so a withdrawn release is
@@ -237,8 +223,7 @@
       <code class="code">--check</code> reports the same:
       <code class="code">&lt;tool&gt; &lt;cur&gt;: up to date; &lt;L&gt; pending verification</code>.
       A run by hand, bifrost's or <code class="code">--retry</code> always installs. The hour
-      bounds a release public before its signed bundle (grove v2026.11.4: release 18:10:54,
-      bundle 18:11:05), when packslip skips it. The export goes to
+      bounds a release public before its signed bundle, which packslip skips. The export goes to
       <code class="code">&lt;root&gt;/packslip/&lt;tool&gt;/bin</code>, never <code class="code">~/.local/bin</code>,
       and names where the release keeps its binary: kept deeper, it gets a
       <code class="code">&lt;V&gt;/&lt;bin&gt;</code> link.</li>
@@ -249,86 +234,50 @@
       beside them) and nothing is held red; the next tick tries again. Only a release that
       installed and then failed a step is red. A record that cannot be saved does not stop a
       rollback: the run rolls back, then exits 2 naming each failed save.</li>
-    <li><strong>migration</strong> — <code class="code">hotswap::ensure</code>, run from mise's
-      install of a version newer than the active one (or with none active), copies every version
-      in mise's <code class="code">installs/&lt;key&gt;/</code> (found by
-      <code class="code">MISE_DATA_DIR</code>, else <code class="code">$XDG_DATA_HOME/mise</code>,
-      else <code class="code">~/.local/share/mise</code>) into the layout and
-      makes the running one current, recorded: no network, so no rate limit can fail it, and the bytes are
-      the ones mise verified. An unreadable version stops it, named, before anything is
-      repointed; a stage that will not go is made writable, else named. It relinks
-      <code class="code">~/.local/bin/&lt;bin&gt;</code>, and when the loaded upgrade agent runs
-      another program, rewrites its plist and starts one detached waiter (its pid in
-      <code class="code">&lt;tool&gt;.reload</code> beside the record; a pid whose command line
-      does not name the plist, reused after a logout killed the waiter, is not one). The same
-      waiter starts when the agent is loaded from this plist and carries a managed launch
-      constraint (below, under Swap). The waiter waits out the
-      agent's running job, then reloads it: boots it out, waits up to 30 s for launchd to let go,
-      then bootstraps it, five tries 2 s apart, appending one line to the agent's log: reloaded, or not and why
-      (run 2026-11-17 against a throwaway label: three failed bootstraps, the fourth loaded). After
-      five failed bootstraps the agent stays unloaded until a later
-      <code class="code">setup</code> or the next login loads it from whatever plist is on disk
-      (the shim's, after a rolled-back migration); nothing heals it unattended, and its log says
-      why. A
-      run launchd starts between the waiter's last look and its bootout is killed at its start,
-      before any swap; launchd offers no check-and-bootout. mise's dirs and the user's
-      <code class="code">packslip:jgeschwendt/&lt;tool&gt;</code> line are left alone: its copy
-      and shim go stale, a stale copy never moves the layout back, and removing the line is the
-      user's. A migration lists, in <code class="code">~/.local/state/hotswap/&lt;tool&gt;.mise</code>,
-      the copies that predate this crate (all but the running one); their setup needs mise's shim,
-      so mise's copy must stay while one is on disk. The green swap whose prune drops the last of
-      them — or the migration, when none was copied — says once, on stderr and in the agent's
-      log, <code class="code">&lt;tool&gt;: no version here needs mise any more; run `mise unuse
-      -g packslip:&lt;repo&gt;` to drop mise's copy</code>, since a shell with mise's shims ahead
-      of <code class="code">~/.local/bin</code> still runs it; the list then goes, and
-      <code class="code">forget</code> drops it too.</li>
-    <li><strong>the migration, in sequence</strong> — the old release's upgrade agent runs
-      through mise's shim and bumps mise first, then drains, runs setup, kickstarts and smokes.
-      The new release's <code class="code">setup</code> step, through the shim, runs
-      <code class="code">ensure</code> from mise's install dir; the reload waits out the old run and
-      loads the plist on disk: <code class="code">~/.local/bin/&lt;bin&gt; upgrade</code> after a
-      green, the shim again if the old release rolled back and rewrote it. Interrupted after the
-      bump — a refused drain, a kill, a reboot — no setup ran; the next tick runs the new binary
-      through the shim, and its <code class="code">upgrade</code>, finding no usable
-      <code class="code">current</code>, runs <code class="code">ensure</code> itself, recording
-      nothing, and swaps: a refused drain, a failed check or install, a kill mid-steps leave the
-      record as the tick found it, naming another version, so the next tick runs the steps. No
-      hand-run setup is needed. <code class="code">upgrade</code> calls
-      <code class="code">ensure</code> only run from mise's installs or to repair a
-      <code class="code">current</code> whose version is gone; run from anywhere else (a checkout)
-      with no layout it touches nothing and says <code class="code">run &lt;bin&gt; setup</code>.</li>
-    <li><strong>the first release goes red after migrating</strong> — its rollback target is
-      mise's copy of a pre-hotswap release, whose setup relinks
-      <code class="code">~/.local/bin/&lt;bin&gt;</code> and the plists onto mise's shim. So a
-      rollback or <code class="code">--back</code> onto a version that predates this crate (the
-      <code class="code">.mise</code> list) runs <code class="code">mise use -g
+    <li><strong>migration off mise</strong> — <code class="code">ensure</code>, run from mise's
+      install (found by <code class="code">MISE_DATA_DIR</code>, else
+      <code class="code">$XDG_DATA_HOME/mise</code>, else <code class="code">~/.local/share/mise</code>)
+      of a version newer than the active one, or with none active, copies every version mise holds
+      into the layout and makes the running one current, recorded: offline, the bytes mise
+      verified, never forward onto the version the record holds red. A copy that fails stops it,
+      named, before anything is repointed. mise's dirs and the user's
+      <code class="code">packslip:&lt;repo&gt;</code> line stay. The copies that predate this crate
+      are listed in <code class="code">~/.local/state/hotswap/&lt;tool&gt;.mise</code>; once a green
+      swap's prune drops the last of them, or none was copied, it says once, on stderr and in the
+      agent's log, <code class="code">&lt;tool&gt;: no version here needs mise any more; run `mise
+      unuse -g packslip:&lt;repo&gt;` to drop mise's copy</code>, and the list goes.</li>
+    <li><strong>an interrupted migration</strong> — when the old release bumped mise but ran no
+      setup (a refused drain, a kill), the next tick runs the new binary through mise's shim; its
+      <code class="code">upgrade</code>, finding no usable <code class="code">current</code>, runs
+      <code class="code">ensure</code> itself, recording nothing, and swaps. It does so only from
+      mise's installs or to repair a <code class="code">current</code> whose version is gone; from
+      anywhere else (a checkout) with no layout it touches nothing and says
+      <code class="code">run &lt;bin&gt; setup</code>.</li>
+    <li><strong>rolling back onto a pre-hotswap version</strong> — its setup relinks onto mise's
+      shim, so a rollback or <code class="code">--back</code> onto a version in the
+      <code class="code">.mise</code> list runs <code class="code">mise use -g
       packslip:&lt;repo&gt;@&lt;V&gt;</code> after repointing <code class="code">current</code> and
-      before that setup, and the shim runs the good version; onto a version that links this crate
-      it never touches mise's pin. When that call fails the shim still runs the red version, and
-      the run says so: <code class="code">rolled back to &lt;O&gt;, but mise still runs &lt;N&gt;:
-      mise use … failed: &lt;reason&gt;</code>, exit 1, and a record on O, red N, not held, its
-      <code class="code">failed</code> naming the call. This is the one place
-      the crate still calls mise, and it retires once no machine's rollback target predates the
-      crate. The host is then back on mise: the old release's tick holds the red version (it
-      reads the same record), and the next release it bumps runs its setup through the shim,
-      whose <code class="code">ensure</code> moves the host into the layout again past the stale
-      versions. <code class="code">ensure</code> never moves <code class="code">current</code>
-      forward onto the version the record holds red; <code class="code">--retry</code> takes it
-      deliberately.</li>
+      before that setup: the one place the crate calls mise. When it fails the shim still runs the
+      red version, and the run says so: <code class="code">rolled back to &lt;O&gt;, but mise still
+      runs &lt;N&gt;: mise use … failed: &lt;reason&gt;</code>, exit 1, a record on O, red N, not
+      held.</li>
     <li><strong>a manual setup during an upgrade</strong> — not serialised:
-      <code class="code">ensure</code> runs as the old release's setup step while that release
-      holds the lock, so it cannot take it. Its writes are atomic renames: relinking
-      <code class="code">~/.local/bin/&lt;bin&gt;</code> is idempotent and safe; run from a newer
-      mise copy it can repoint <code class="code">current</code> under a running swap, whose
-      record, saved after, names another version: stale until the next tick runs the steps on
-      the active version. Safe: any setup from the layout. Unsafe: a setup from a newer
-      mise copy while an upgrade runs.</li>
+      <code class="code">ensure</code> runs as the swap's setup step while the upgrade holds the
+      lock. Its writes are atomic renames, so any setup from the layout is safe; one from a newer
+      mise copy can repoint <code class="code">current</code> under a running swap, leaving a stale
+      record the next tick runs the steps for.</li>
     <li><strong>the upgrade agent</strong> — <code class="code">dev.gigantic.&lt;tool&gt;.upgrade</code>,
-      hotswap's alone: <code class="code">ensure</code> writes its plist, loads it when it is not
-      loaded and not disabled, and reloads it through the waiter when it is loaded from a stale
-      plist; <code class="code">forget</code> boots it out (when loaded from this HOME's plist) and
-      removes the plist. A tool never writes, loads or boots it out, so no tool's bootstrap can
-      land in the waiter's bootout window. A label loaded from another plist is said and left
+      hotswap's alone: <code class="code">ensure</code> writes its plist and loads it when it is
+      not loaded and not disabled; <code class="code">forget</code> boots it out (when loaded from
+      this HOME's plist) and removes the plist. Loaded from this plist but stale, running another
+      program, or carrying a managed launch constraint (§ mechanism, Swap), it is reloaded by one
+      detached waiter, its pid in <code class="code">&lt;tool&gt;.reload</code> beside the record (a
+      pid whose command line does not name the plist is not one): the waiter waits out the agent's
+      running job, boots it out, waits up to 30 s for launchd to let go, then bootstraps it, five
+      tries 2 s apart, appending one line to the agent's log. After five failures the agent stays
+      unloaded until a later <code class="code">setup</code> or the next login. A tool never
+      writes, loads or boots the agent out, so no tool's bootstrap lands in the waiter's bootout
+      window. A label loaded from another plist is said and left
       alone; a HOME that is not the account's (its passwd entry's) never loads it, so a scratch
       HOME cannot claim the label in the real domain; with no <code class="code">launchctl</code>
       on PATH (Linux) there is no agent, no plist and no log. To pause upgrades,
@@ -346,11 +295,11 @@
     <table data-table>
       <thead><tr><th>alternative</th><th>why not (measured 2026-11-16 → 17)</th></tr></thead>
       <tbody>
-        <tr><td>a private mise</td><td>≈40 MB download, a 138 MB binary; its shims need mise's dirs, so a bare shell cannot run the command; releases arrive through jdx's version index, which lagged one on 2026-11-16</td></tr>
+        <tr><td>a private mise</td><td>≈40 MB download, a 138 MB binary; its shims need mise's dirs, so a bare shell cannot run the command; releases arrive through jdx's version index, which can trail a release by hours</td></tr>
         <tr><td>mise linked as a crate</td><td>its <code class="code">lib.rs</code>: the binary "is the only intended consumer; this is not a stable public API"; 128 direct dependencies</td></tr>
         <tr><td>Sigstore verification in hotswap</td><td><code class="code">sigstore-verify</code> 0.16 with ring: 84 crates, +0.85 MB per tool against sandman's 1.4 MB; the trust root is baked into each tool, so a rotation strands its upgrade path; signer memory and no-downgrade would be ours to write</td></tr>
         <tr><td>migration by a fresh fetch</td><td>it re-verifies, but runs inside the old release's swap: a rate limit there fails setup, rolls the host back onto mise and holds the new release red until the next one</td></tr>
-        <tr><td>bifrost's app layer on <code class="code">hotswap::upgrade</code></td><td>the shell already does the job for a different shape: two layers under Application Support, run as the shell's child, not one binary in <code class="code">~/.local/bin</code> restarted by launchd; this crate would gain a layers model and a second restart path for one consumer, and Sigstore's crates cost nothing beside Tauri's</td></tr>
+        <tr><td>bifrost's app layer on <code class="code">hotswap::upgrade</code></td><td>a different shape: two layers under Application Support, run as the shell's child, not one binary in <code class="code">~/.local/bin</code> restarted by launchd; this crate would gain a layers model and a second restart path for one consumer, and Sigstore's crates cost nothing beside Tauri's</td></tr>
       </tbody>
     </table>
   </div>
@@ -387,16 +336,12 @@
       shell step that reads the agent when it runs (so <code class="code">--check</code> runs no
       <code class="code">launchctl</code> and a rollback decides again). An agent loaded at login
       carries a managed launch constraint (<code class="code">launchctl print</code> shows
-      <code class="code">managed LWCR</code>); one loaded by <code class="code">bootstrap</code>
-      never does. A swap changes the binary the constraint was made for, so the first spawn after
-      it is killed for a code-signing launch-constraint violation, launchd repairs the constraint
-      once through the background-task manager, and a later re-key of that item leaves the job in
-      <code class="code">spawn failed</code>, exit 78, for good. A kickstart keeps the constraint;
-      a bootout, a wait until <code class="code">print</code> fails, then a bootstrap removes it
-      until the next login. So an agent loaded from a plist path (the print's own
-      <code class="code">path =</code> line) with the constraint, and not disabled, is reloaded
-      from that path by the waiter's reload (five bootstrap tries, none succeeding fails the step
-      and rolls back); anything else, a disabled one included, is kickstarted with
+      <code class="code">managed LWCR</code>) made for the old binary, which can strand the job in
+      <code class="code">spawn failed</code>, exit 78; a kickstart keeps the constraint, a bootout
+      then bootstrap drops it. So an agent loaded from a plist path (the print's
+      <code class="code">path =</code> line) with the constraint, and not disabled, is booted out,
+      waited out and bootstrapped from that path (five tries; none succeeding fails the step and
+      rolls back); anything else, a disabled one included, is kickstarted with
       <code class="code">-k</code>.</li>
     <li><strong>Smoke</strong> — the manifest's smoke commands, against the new processes.</li>
     <li><strong>Settle or roll back</strong> — green: record the swap in
@@ -429,8 +374,8 @@
       records a version it makes current (a first install, a migration; never the repair inside
       <code class="code">upgrade</code>, whose own result is the record) unless the record names
       it already, green with no smoke, the red hold kept, its previous the version active before,
-      else the record's, when on disk. So a host holding an older record (sandman's, from its mise
-      days) never swaps onto the version it runs. A record still naming another version is stale,
+      else the record's, when on disk, so a host holding an older record never swaps onto the
+      version it runs. A record still naming another version is stale,
       left by a run that died past its repoint: <code class="code">upgrade</code> runs the steps
       on the active version, its previous the record's version when on disk, and
       <code class="code">--back</code> returns to that version. So does an unverified record, one
@@ -450,8 +395,8 @@
 <section class="docs-section" id="contract" data-component="contract">
   <header>
     <h2 class="h2">The tool contract</h2>
-    <p class="docs-note">Two verbs, owned by the tool; hotswap is a git dependency,
-      <code class="code">hotswap = { git = "https://github.com/jgeschwendt/hotswap" }</code>.</p>
+    <p class="docs-note">Two verbs, owned by the tool; hotswap is a git dependency pinned by
+      commit, <code class="code">hotswap = { git = "https://github.com/jgeschwendt/hotswap", rev = "&lt;sha&gt;" }</code>.</p>
   </header>
   <ul class="stack claims" role="list">
     <li><strong><code class="code">&lt;tool&gt; setup [--remove]</code></strong> — the idempotent
@@ -478,32 +423,31 @@
   </ul>
   <div class="table-wrap">
     <table data-table>
-      <thead><tr><th>tool</th><th>on this crate</th><th>latest</th><th>signer</th><th>kickstarted</th><th>drain</th><th>smoke</th></tr></thead>
+      <thead><tr><th>tool</th><th>bin</th><th>kicked</th><th>drain</th><th>smoke</th></tr></thead>
       <tbody>
-        <tr><td class="table-mono">bifrost</td><td>next</td><td>planned (§ bifrost)</td><td>—</td><td>—</td><td>quiet</td><td><code class="code">/health</code></td></tr>
-        <tr><td class="table-mono">grove</td><td><a class="link" href="https://github.com/jgeschwendt/grove/pull/39">grove#39</a>, open; unreleased</td><td class="table-mono">2026.11.4</td><td class="table-mono">ps1_rahbrmrvyrwx2q75yvkfebgfzy</td><td class="table-mono">dev.gigantic.grove</td><td><code class="code">grove off</code></td><td><code class="code">grove --version</code> · <code class="code">GET /api/health</code> (curl, retried while the server boots)</td></tr>
-        <tr><td class="table-mono">routines</td><td><a class="link" href="https://github.com/jgeschwendt/routines/pull/30">routines#30</a>, open; unreleased</td><td class="table-mono">2026.11.0</td><td class="table-mono">ps1_t5o72jatmrlk56zmnxvdyjrvry</td><td class="table-mono">dev.gigantic.routines.due</td><td>no routine's lock held</td><td><code class="code">routine status</code></td></tr>
-        <tr><td class="table-mono">sandman</td><td>next, with its cutover</td><td class="table-mono">2026.11.1</td><td class="table-mono">ps1_nensfiggtc7n6uctbniwf7q4am</td><td class="table-mono">dev.gigantic.sandman.report</td><td>none: a shift keeps its binary</td><td><code class="code">sandman version</code> · <code class="code">sandman shift status</code> (a report-page probe would move its read cursor)</td></tr>
+        <tr><td class="table-mono">grove</td><td class="table-mono">grove</td><td class="table-mono">dev.gigantic.grove</td><td>none</td><td><code class="code">grove --version</code> · <code class="code">GET /api/health</code> (curl, retried while the server boots)</td></tr>
+        <tr><td class="table-mono">rift</td><td class="table-mono">rift</td><td>—</td><td>none</td><td><code class="code">rift version</code> · <code class="code">rift status</code> until the daemon answers with that version, 30 s at most</td></tr>
+        <tr><td class="table-mono">routines</td><td class="table-mono">routine</td><td class="table-mono">dev.gigantic.routines.due</td><td>no routine's lock held</td><td><code class="code">routine status</code></td></tr>
+        <tr><td class="table-mono">sandman</td><td class="table-mono">sandman</td><td class="table-mono">dev.gigantic.sandman</td><td>none</td><td><code class="code">sandman version</code> · <code class="code">sandman status</code> until the daemon answers with that version, 30 s at most</td></tr>
       </tbody>
     </table>
   </div>
-  <p class="docs-note">Latest releases and the fingerprints <code class="code">packslip install</code>
-    printed for them, observed 2026-11-17.</p>
   <h3 class="h3" id="contract-manifest">The manifest, in code</h3>
   <p class="docs-note">Every field may be empty; <code class="code">..Default::default()</code>
     swaps with nothing to run, though an install needs <code class="code">repo</code> and
-    <code class="code">signer</code>.</p>
-  <pre class="snippet">let m = hotswap::Manifest {
-    agents: vec!["dev.gigantic.sandman.report".into()],  <span class="snippet-note">// kickstarted on swap</span>
-    repo: "jgeschwendt/sandman".into(),                   <span class="snippet-note">// its GitHub releases</span>
-    setup: vec!["sandman".into(), "setup".into()],       <span class="snippet-note">// run after every swap</span>
-    signer: "ps1_nensfiggtc7n6uctbniwf7q4am".into(),      <span class="snippet-note">// every install pins it</span>
-    smoke: vec![vec!["sandman".into(), "version".into()], vec!["sandman".into(), "shift".into(), "status".into()]],
-    timeout: Some(120),  <span class="snippet-note">// seconds per step, the default; expiry kills the step's process group</span>
-    ..Default::default() <span class="snippet-note">// no drain: a shift keeps the binary it started on</span>
-};
-let exe = hotswap::ensure("sandman", &amp;m)?;            <span class="snippet-note">// in setup: the path the agents run</span>
-std::process::exit(hotswap::upgrade("sandman", &amp;m, &amp;args));</pre>
+    <code class="code">signer</code>. Routines', in <code class="code">src/setup.rs</code>:</p>
+  <pre class="snippet">hotswap::Manifest {
+    agents: strs(&amp;[TICK]),             <span class="snippet-note">// kicked after setup; never the upgrade agent</span>
+    bin: "routine".into(),              <span class="snippet-note">// the executable, when not the tool's name</span>
+    drain: vec![strs(&amp;["/bin/sh", "-c", r#"set -- "$0"/*/lock; [ ! -e "$1" ]"#, &amp;st])],
+    repo: "jgeschwendt/routines".into(), <span class="snippet-note">// its GitHub releases</span>
+    setup: strs(&amp;["routine", "setup"]), <span class="snippet-note">// run after every swap</span>
+    signer: "ps1_t5o72jatmrlk56zmnxvdyjrvry".into(), <span class="snippet-note">// every install pins it</span>
+    smoke: vec![strs(&amp;["routine", "status"])],
+    ..Default::default() <span class="snippet-note">// fetch_timeout 600 s, timeout 120 s per step</span>
+}
+let link = hotswap::ensure(TOOL, &amp;manifest())?;        <span class="snippet-note">// in setup: the path the agents run</span>
+hotswap::upgrade(TOOL, &amp;manifest(), args)              <span class="snippet-note">// upgrade's exit code</span></pre>
   <p class="docs-note">A step that exits while a background child holds its output is waited out
     to the deadline, then judged by its own exit code — detach daemons from stdout.</p>
 </section>
@@ -512,29 +456,28 @@ std::process::exit(hotswap::upgrade("sandman", &amp;m, &amp;args));</pre>
 <section class="docs-section" id="bifrost" data-component="bifrost">
   <header>
     <h2 class="h2">bifrost</h2>
-    <p class="docs-note">The Components tab installs into hotswap's layout and reads each tool's
-      record; hotswap is never a component, and no tool needs bifrost.</p>
+    <p class="docs-note">bifrost's Components helper links this crate to install into hotswap's
+      layout and read each tool's record; hotswap is never a component, and no tool needs
+      bifrost.</p>
   </header>
   <div class="table-wrap">
     <table data-table>
-      <thead><tr><th>action</th><th>today</th><th>next</th></tr></thead>
+      <thead><tr><th>action</th><th>how</th></tr></thead>
       <tbody>
-        <tr><td>components</td><td colspan="2">grove, routines, sandman</td></tr>
-        <tr><td>install</td><td class="table-mono">mise use -g packslip:jgeschwendt/&lt;tool&gt;, then mise x &lt;spec&gt; -- &lt;tool&gt; setup</td><td><code class="code">hotswap::install(tool, &amp;m)</code>, its manifest's <code class="code">repo</code>, <code class="code">bin</code>, <code class="code">signer</code> and <code class="code">setup</code> from bifrost's component table</td></tr>
-        <tr><td>no mise</td><td><code class="code">~/.local/bin/mise</code> absent: the row says so and offers nothing</td><td>nothing to say: install needs no mise</td></tr>
-        <tr><td>status</td><td colspan="2"><code class="code">~/.local/state/hotswap/&lt;tool&gt;.json</code> — version, ok, the failing step, the red version held off</td></tr>
-        <tr><td>tab shown</td><td>an active install in <code class="code">mise ls --json</code></td><td><code class="code">hotswap::root()</code>'s <code class="code">&lt;tool&gt;/current</code> resolves</td></tr>
-        <tr><td>upgrade</td><td class="table-mono">mise x &lt;spec&gt; -- &lt;tool&gt; upgrade</td><td class="table-mono">~/.local/bin/&lt;bin&gt; upgrade</td></tr>
+        <tr><td>components</td><td>grove, rift, routines, sandman</td></tr>
+        <tr><td>install</td><td><code class="code">hotswap::install(tool, &amp;m)</code>, its manifest's <code class="code">repo</code>, <code class="code">bin</code>, <code class="code">signer</code> and <code class="code">setup</code> from bifrost's component table; a tool mise still holds is refused, left to its next release's setup to move</td></tr>
+        <tr><td>installed</td><td><code class="code">hotswap::root()</code>'s <code class="code">&lt;tool&gt;/current</code>, else the newest version dir in mise's installs, read from disk</td></tr>
+        <tr><td>status</td><td><code class="code">~/.local/state/hotswap/&lt;tool&gt;.json</code> — version, ok, the failing step, the red version held off — beside the releases/latest redirect's tag</td></tr>
+        <tr><td>upgrade</td><td class="table-mono">~/.local/bin/&lt;bin&gt; upgrade</td></tr>
+        <tr><td>remove</td><td><code class="code">&lt;bin&gt; setup --remove</code>, then <code class="code">hotswap::forget(tool)</code></td></tr>
       </tbody>
     </table>
   </div>
-  <p class="docs-note plan-note-after">bifrost's own update stays the shell's (decided
-    2026-11-18): the shell links the packslip crate, verifies each release against
-    bifrost-releases' signer and installs its two layers, the app and the Erlang runtime it pins,
-    itself — staged, held until the app is quiet, swapped, gated on
-    <code class="code">/health</code>, rolled back, recovered after a crash. It calls no mise, and
-    the 2026-10-30 plan of a private mise was never built. The shell .app stays on the Tauri
-    updater. Why not this crate: § install, rejected.</p>
+  <p class="docs-note plan-note-after">bifrost's own update is the shell's: it links the
+    packslip crate, verifies each release against bifrost-releases' signer and installs its two
+    layers, the app and the Erlang runtime it pins — staged, held until the app is quiet,
+    swapped, gated on <code class="code">/health</code>, rolled back, recovered after a crash. Why
+    not this crate: § install, rejected.</p>
 </section>
 
 <!-- ※ non-goals -->
@@ -551,22 +494,21 @@ std::process::exit(hotswap::upgrade("sandman", &amp;m, &amp;args));</pre>
   </ul>
 </section>
 
+<!-- ※ gate-spans -->
 <section class="docs-section" id="gate-spans" data-component="gate-spans">
   <header>
     <h2 class="h2">Gate spans</h2>
-    <p class="docs-note">Every run of <code class="code">mise run check</code> is one OpenTelemetry trace through
-      <code class="code">floodgate span</code>: a <code class="code">check</code> span with each step nested under it
+    <p class="docs-note">Every run of <code class="code">mise run check</code> is one OpenTelemetry
+      trace through <code class="code">floodgate span</code>: a <code class="code">check</code> span
+      with each step of <code class="code">check:steps</code> nested under it
       (<code class="code">fmt</code>, <code class="code">clippy</code>, <code class="code">cover</code>,
-      <code class="code">stele.check</code> and <code class="code">stele.emit</code>), so floodgate's page shows which
-      steps cost the time and CPU.</p>
+      <code class="code">stele.check</code>, <code class="code">stele.emit</code>), so floodgate's
+      page shows which steps cost the time and CPU.</p>
   </header>
-  <p class="docs-note"><code class="code">check</code> only wraps <code class="code">check:steps</code> in its root span; the
-    steps live there. A step is wrapped in <code class="code">mise run span -- &lt;name&gt; [--attr k=v]… -- &lt;cmd…&gt;</code>
-    (<code class="code">.mise/tasks/span</code>): it execs <code class="code">floodgate span</code> when
-    <code class="code">floodgate</code> is on PATH, else the command after the second <code class="code">--</code>, so
-    a machine without floodgate, CI included, gates as before. To add a step, put it in the
-    <code class="code">check:steps</code> task's <code class="code">run</code> list wrapped the same way; a step left
-    bare is time no span explains.</p>
+  <p class="docs-note">A step runs as <code class="code">mise run span -- &lt;name&gt; [--attr k=v]… -- &lt;cmd…&gt;</code>
+    (<code class="code">.mise/tasks/span</code>), which execs <code class="code">floodgate span</code>
+    when <code class="code">floodgate</code> is on PATH, else the bare command. A step added to
+    <code class="code">check:steps</code> unwrapped is time no span explains.</p>
 </section>
 
 <!-- ※ next -->
@@ -576,14 +518,10 @@ std::process::exit(hotswap::upgrade("sandman", &amp;m, &amp;args));</pre>
     <p class="docs-note">What the next shift does first; a landing that changes it edits it here.</p>
   </header>
   <ol class="steps">
-    <li>Nothing open in this crate: grove, routines, sandman and bifrost's Components all run
-      on it.</li>
+    <li>Retire the mise path — <code class="code">ensure</code>'s copy from mise's installs, the
+      <code class="code">.mise</code> list and the <code class="code">mise use</code> rollback —
+      once no host's rollback target predates this crate.</li>
   </ol>
-  <p class="docs-note">Landed: routines 2026.11.1, grove 2026.11.5 and sandman 2026.11.2 carry this design. A host on
-    an older release finds them through mise's version index, which can trail a release by hours,
-    and migrates on that upgrade; from then on the latest check asks GitHub directly.</p>
-  <p class="docs-note plan-note-after"><strong>Owner-only:</strong> bifrost's first
-    packslip release that carries a shell bundle.</p>
 </section>
 
 </main>
