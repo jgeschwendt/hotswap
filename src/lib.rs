@@ -469,7 +469,7 @@ fn from_mise() -> Option<(PathBuf, String, PathBuf)> {
 /// active before, else the record's, when on disk. It then links `~/.local/bin/<bin>` through
 /// `current` and owns the upgrade agent, `dev.gigantic.<tool>.upgrade`, which a tool never writes,
 /// loads or boots out: it writes the plist, loads an agent that is not loaded and not disabled,
-/// and reloads one loaded from a stale plist once its running job ends.
+/// and reloads one loaded from a stale plist, and not disabled, once its running job ends.
 ///
 /// # Errors
 /// One line naming the failure.
@@ -481,8 +481,8 @@ pub fn ensure(tool: &str, manifest: &Manifest) -> Result<PathBuf, String> {
 /// `ensure`, recording what it makes current only when `record`: `upgrade`'s repair records
 /// nothing, so until its steps settle the record stays as the tick found it.
 ///
-/// The upgrade agent, hotswap's alone: its plist written, loaded when not loaded (unless the user
-/// disabled it), reloaded through the waiter when loaded from a stale plist; left alone when
+/// The upgrade agent, hotswap's alone: its plist written; unless the user disabled it, loaded when
+/// not loaded and reloaded through the waiter when loaded from a stale plist; left alone when
 /// another plist holds the label, and never loaded for a HOME that is not this account's. A host
 /// with no launchctl (Linux) has no agent.
 fn layout(tool: &str, manifest: &Manifest, record: bool) -> Result<PathBuf, String> {
@@ -653,6 +653,7 @@ fn layout(tool: &str, manifest: &Manifest, record: bool) -> Result<PathBuf, Stri
                 && (fresh
                     || !said.contains(&format!("program = {}", link.display()))
                     || said.contains("managed LWCR"))
+                && !off()
                 && !theirs()
             {
                 // loaded from this plist; launchd re-reads it only on a bootstrap, and drops a

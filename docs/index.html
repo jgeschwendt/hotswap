@@ -274,7 +274,7 @@
       hotswap's alone: <code class="code">ensure</code> writes its plist and loads it when it is
       not loaded and not disabled; <code class="code">forget</code> boots it out (when loaded from
       this HOME's plist) and removes the plist. Loaded from this plist but stale, running another
-      program, or carrying a managed launch constraint (§ mechanism, Swap), it is reloaded by one
+      program, or carrying a managed launch constraint (§ mechanism, Swap), and not disabled, it is reloaded by one
       detached waiter, its pid in <code class="code">&lt;tool&gt;.reload</code> beside the record (a
       pid whose command line does not name the plist is not one): the waiter waits out the agent's
       running job, boots it out, waits up to 30 s for launchd to let go, then bootstraps it, five
