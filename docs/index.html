@@ -81,10 +81,11 @@
       every host follows one line.</li>
     <li><strong>versions are <code class="code">YYYY.M.N</code></strong> — mise's calendar form,
       N the count of the month's earlier <code class="code">v*</code> tags, so a month opens at
-      <code class="code">.0</code> (<code class="code">2026.11.0</code>).</li>
+      <code class="code">.0</code> (<code class="code">2026.11.0</code>); three parts, since packslip
+      requires a semver version.</li>
     <li><strong>the release workflow</strong> builds <code class="code">&lt;bin&gt;-&lt;target&gt;.tar.gz</code>
-      on macOS for <code class="code">aarch64-apple-darwin</code> (routines adds
-      <code class="code">x86_64-unknown-linux-gnu</code> for its CI tick), then on Linux creates
+      on a runner per target: <code class="code">aarch64-apple-darwin</code> on macOS, and all but
+      grove add <code class="code">x86_64-unknown-linux-gnu</code> on Linux; then on Linux it creates
       the release and runs <code class="code">jdx/packslip</code>, pinned by sha, with
       <code class="code">artifacts</code>, <code class="code">bin</code> (the name an install
       exports: routines' <code class="code">routine</code>), <code class="code">tag</code> and
@@ -245,7 +246,8 @@
       are listed in <code class="code">~/.local/state/hotswap/&lt;tool&gt;.mise</code>; once a green
       swap's prune drops the last of them, or none was copied, it says once, on stderr and in the
       agent's log, <code class="code">&lt;tool&gt;: no version here needs mise any more; run `mise
-      unuse -g packslip:&lt;repo&gt;` to drop mise's copy</code>, and the list goes.</li>
+      unuse -g packslip:&lt;repo&gt;` to drop mise's copy</code>, since a shell with mise's shims
+      ahead of <code class="code">~/.local/bin</code> still runs it; the list then goes.</li>
     <li><strong>an interrupted migration</strong> — when the old release bumped mise but ran no
       setup (a refused drain, a kill), the next tick runs the new binary through mise's shim; its
       <code class="code">upgrade</code>, finding no usable <code class="code">current</code>, runs
@@ -260,7 +262,9 @@
       before that setup: the one place the crate calls mise. When it fails the shim still runs the
       red version, and the run says so: <code class="code">rolled back to &lt;O&gt;, but mise still
       runs &lt;N&gt;: mise use … failed: &lt;reason&gt;</code>, exit 1, a record on O, red N, not
-      held.</li>
+      held. Back on mise, the next release's setup runs <code class="code">ensure</code> through
+      the shim, which moves the host into the layout again, never forward onto the red version;
+      <code class="code">--retry</code> takes that one deliberately.</li>
     <li><strong>a manual setup during an upgrade</strong> — not serialised:
       <code class="code">ensure</code> runs as the swap's setup step while the upgrade holds the
       lock. Its writes are atomic renames, so any setup from the layout is safe; one from a newer
@@ -275,7 +279,9 @@
       pid whose command line does not name the plist is not one): the waiter waits out the agent's
       running job, boots it out, waits up to 30 s for launchd to let go, then bootstraps it, five
       tries 2 s apart, appending one line to the agent's log. After five failures the agent stays
-      unloaded until a later <code class="code">setup</code> or the next login. A tool never
+      unloaded until a later <code class="code">setup</code> or the next login. A run launchd
+      starts between the waiter's last look and its bootout is killed at its start, before any
+      swap: launchd has no check-and-bootout. A tool never
       writes, loads or boots the agent out, so no tool's bootstrap lands in the waiter's bootout
       window. A label loaded from another plist is said and left
       alone; a HOME that is not the account's (its passwd entry's) never loads it, so a scratch
