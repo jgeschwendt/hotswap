@@ -73,7 +73,8 @@
       },
       "id": "/",
       "kind": "system",
-      "purpose": "hotswap — the crate in each gigantic tool — `ensure` (layout, upgrade agent), `install`, `upgrade` on packslip and its own version dirs (drain, swap, smoke, settle or roll back), `forget`, `root`"
+      "purpose": "hotswap — the crate in each gigantic tool — `ensure` (layout, upgrade agent), `install`, `upgrade` on packslip and its own version dirs (drain, swap, smoke, settle or roll back), `forget`, `root`",
+      "source": "AGENTS.md"
     },
     "docs": {
       "budget": null,
@@ -90,7 +91,8 @@
       },
       "id": "docs",
       "kind": "container",
-      "purpose": "the design — `index.html` (GitHub Pages) is the only design source — release, install, mechanism, the tool contract, bifrost, next; `page.css` holds only what is hotswap's"
+      "purpose": "the design — `index.html` (GitHub Pages) is the only design source — release, install, mechanism, the tool contract, bifrost, next; `page.css` holds only what is hotswap's",
+      "source": "docs/AGENTS.md"
     },
     "src": {
       "budget": null,
@@ -107,7 +109,8 @@
       },
       "id": "src",
       "kind": "container",
-      "purpose": "crate source — `lib.rs` is the whole crate — packslip pin and bootstrap, `Manifest`, `ensure` (layout, migration off mise, the upgrade agent), `install`, `upgrade`, `forget`, `root`"
+      "purpose": "crate source — `lib.rs` is the whole crate — packslip pin and bootstrap, `Manifest`, `ensure` (layout, migration off mise, the upgrade agent), `install`, `upgrade`, `forget`, `root`",
+      "source": "src/AGENTS.md"
     },
     "tests": {
       "budget": null,
@@ -124,8 +127,9 @@
       },
       "id": "tests",
       "kind": "container",
-      "purpose": "end-to-end suite — `hotswap.rs` re-execs itself as tool `t`, walking a temp $HOME through every branch on sh stubs and a fake mise; `--ignored` runs real packslip and grove"
+      "purpose": "end-to-end suite — `hotswap.rs` re-execs itself as tool `t`, walking a temp $HOME through every branch on sh stubs and a fake mise; `--ignored` runs real packslip and grove",
+      "source": "tests/AGENTS.md"
     }
   },
-  "version": 2
+  "version": 3
 }
