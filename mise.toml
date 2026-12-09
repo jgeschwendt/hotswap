@@ -7,8 +7,10 @@
 hk = "2.5.0"
 rust = "1.94.0"
 
-# one trace per run: `check` is the root floodgate span, `check:steps` its children, each
-# step a span (.mise/tasks/span); plain when floodgate is not installed
+# one OpenTelemetry trace per run: `check` is the root floodgate span, `check:steps` its
+# children, each step a span (`mise run span -- <name> [--attr k=v]… -- <cmd…>`,
+# .mise/tasks/span), so floodgate's page shows which steps cost the time and CPU; plain
+# when floodgate is not on PATH. A step added bare is time no span explains.
 [tasks.check]
 description = "the gate hk's pre-push runs: fmt, clippy, 100 % line coverage, the stele graph"
 run = "mise run span -- check -- mise run check:steps"
