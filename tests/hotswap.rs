@@ -507,7 +507,7 @@ mod tests {
         assert_eq!(run(&[]), none);
         assert!(!root.exists() && !host.join(".local/bin").exists());
 
-        // the upgrade agent's plist, ensure's to write: the link on a PATH without mise
+        // the upgrade agent's plist, ensure's to write: the link, HOME and no PATH, launchd's to give
         let home = host
             .display()
             .to_string()
@@ -526,7 +526,6 @@ mod tests {
   <key>EnvironmentVariables</key>
   <dict>
     <key>HOME</key><string>{home}</string>
-    <key>PATH</key><string>{home}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
   <key>StartInterval</key><integer>900</integer>
   <key>RunAtLoad</key><false/>
@@ -1304,7 +1303,6 @@ mod tests {
   <key>EnvironmentVariables</key>
   <dict>
     <key>HOME</key><string>{home}</string>
-    <key>PATH</key><string>{home}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
   <key>StartInterval</key><integer>900</integer>
   <key>RunAtLoad</key><false/>

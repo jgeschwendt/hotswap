@@ -566,7 +566,7 @@ fn layout(tool: &str, manifest: &Manifest, record: bool) -> Result<PathBuf, Stri
             let waiting =
                 out(Command::new("ps").args(["-ww", "-o", "command=", "-p", mark.trim()]))
                     .is_ok_and(|command| command.contains(&plist_s));
-            // `~/.local/bin/<bin> upgrade` every 900 s, on a PATH that names no shims and no mise
+            // `~/.local/bin/<bin> upgrade` every 900 s, on the PATH launchd gives its domain: the plist names none
             let escaped = home
                 .display()
                 .to_string()
@@ -590,7 +590,6 @@ fn layout(tool: &str, manifest: &Manifest, record: bool) -> Result<PathBuf, Stri
   <key>EnvironmentVariables</key>
   <dict>
     <key>HOME</key><string>{escaped}</string>
-    <key>PATH</key><string>{escaped}/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
   <key>StartInterval</key><integer>900</integer>
   <key>RunAtLoad</key><false/>
