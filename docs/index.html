@@ -162,7 +162,7 @@
   <p class="docs-note"><code>&lt;root&gt;</code> is
     <code>~/.local/share/hotswap</code> (<code>hotswap::root()</code>),
     never <code>$XDG_DATA_HOME</code>: the agent's plist carries only
-    <code>HOME</code> and <code>PATH</code>, so a shell, an agent and
+    <code>HOME</code>, so a shell, an agent and
     bifrost agree on it only if <code>HOME</code> decides.</p>
   <ul class="stack claims" role="list">
     <li><strong>packslip, as probed</strong> (v1.11.4, macOS arm64, 2026-11-17) — verifies
@@ -270,8 +270,8 @@
       on PATH (Linux) there is no agent, no plist and no log. To pause upgrades,
       <code>launchctl disable gui/&lt;uid&gt;/dev.gigantic.&lt;tool&gt;.upgrade</code>:
       hotswap leaves a disabled agent alone, while a bootout alone is undone by the next setup. It runs <code>~/.local/bin/&lt;bin&gt;
-      upgrade</code> every 900 s on a <code>PATH</code> of
-      <code>~/.local/bin</code> and the system dirs, never at load (a load-time
+      upgrade</code> every 900 s on the <code>PATH</code> launchd gives its user domain
+      (the plist names none), never at load (a load-time
       upgrade would race the swap that ran setup), logging to
       <code>~/Library/Logs/&lt;label&gt;.log</code>. The link resolves through
       <code>current</code> on every exec, so the agent survives its own swap.</li>
