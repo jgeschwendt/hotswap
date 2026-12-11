@@ -3,12 +3,12 @@
   "landmarks": {
     "bifrost": {
       "file": "docs/index.html",
-      "line": 437,
+      "line": 438,
       "node": "docs"
     },
     "contract": {
       "file": "docs/index.html",
-      "line": 376,
+      "line": 377,
       "node": "docs"
     },
     "install": {
@@ -23,12 +23,12 @@
     },
     "next": {
       "file": "docs/index.html",
-      "line": 477,
+      "line": 478,
       "node": "docs"
     },
     "non-goals": {
       "file": "docs/index.html",
-      "line": 464,
+      "line": 465,
       "node": "docs"
     },
     "release": {

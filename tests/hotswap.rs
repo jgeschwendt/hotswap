@@ -472,20 +472,15 @@ mod tests {
         let print = |name: &str| format!("launchctl print gui/$UID/dev.gigantic.{name}.upgrade\n");
         let t_print = print("t");
         let agent_print = "launchctl print gui/$UID/dev.gigantic.t\n";
-        let steps = |ver: &str| {
-            format!(
-                "t@{ver} setup\n{agent_print}launchctl kickstart -k gui/$UID/dev.gigantic.t\nt@{ver} version\nchk x\n"
-            )
-        };
+        // the kick of an agent with no plist: read, found not disabled, and left as it is
+        let unkicked = format!("{agent_print}launchctl print-disabled gui/$UID\n");
+        let steps = |ver: &str| format!("t@{ver} setup\n{unkicked}t@{ver} version\nchk x\n");
         // --check names the kick step's argv, the script whole: it reads the agent only when it runs
         let kick = format!("/bin/sh -c {} dev.gigantic.t gui/$UID", hotswap::KICK);
         // the plan as --check prints it: the log's steps indented, the kick's two calls its one argv
         let plan_of = |log: String| {
             (log.trim_end().replace('\n', "\n  "))
-            .replace(
-                "launchctl print gui/$UID/dev.gigantic.t\n  launchctl kickstart -k gui/$UID/dev.gigantic.t",
-                &kick,
-            )
+                .replace(unkicked.trim_end().replace('\n', "\n  ").as_str(), &kick)
         };
         // the drain runs on the active version, before `current` moves to the new one
         let swap = |from: &str, to: &str| format!("t@{from} drain\n{}", steps(to));
@@ -822,20 +817,24 @@ mod tests {
         );
         assert_eq!(state(), r#""2" "3" true null "3""#);
 
-        // an agent loaded at login carries a managed launch constraint, which a kickstart keeps: the
-        // kick reads the agent when it runs and, loaded from a plist path under the constraint, boots
-        // it out and bootstraps it from that path (the up-front print and print-disabled are the
+        // an agent loaded at login carries a managed launch constraint, which a kickstart keeps, so
+        // the kick never kickstarts: it reads the agent when it runs and, its plist on disk, boots it
+        // out and bootstraps it from that plist (the up-front print and print-disabled are the
         // decision)
+        let agent_plist = "Library/LaunchAgents/dev.gigantic.t.plist";
+        fs::create_dir_all(host.join("Library/LaunchAgents")).unwrap();
+        put_file(agent_plist, "");
         let constrained_agent = format!(
-            "path = {}/Library/LaunchAgents/dev.gigantic.t.plist\nproperties = managed LWCR | has LWCR\n",
+            "path = {}/{agent_plist}\nproperties = managed LWCR | has LWCR\n",
             host.display()
         );
         put_file("launchctl.print.out", &constrained_agent);
-        let lwcr = |ver: &str| {
+        let reloaded = |ver: &str, from: &str| {
             format!(
-                "t@{ver} setup\n{agent_print}launchctl print-disabled gui/$UID\nlaunchctl bootout gui/$UID/dev.gigantic.t\n{agent_print}launchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.gigantic.t.plist\nt@{ver} version\nchk x\n"
+                "t@{ver} setup\n{unkicked}launchctl bootout gui/$UID/dev.gigantic.t\n{agent_print}launchctl bootstrap gui/$UID ~/{from}\nt@{ver} version\nchk x\n"
             )
         };
+        let lwcr = |ver: &str| reloaded(ver, agent_plist);
         assert_eq!(
             run(&["--back"]),
             format!("0\nt 3: green, 2 smoke probes\n{}", lwcr("3"))
@@ -847,14 +846,14 @@ mod tests {
         assert_eq!(
             run(&["--back"]),
             format!(
-                "1\nt: kick gui/$UID/dev.gigantic.t failed on 2; no second rollback\nt@2 setup\n{agent_print}launchctl print-disabled gui/$UID\nlaunchctl bootout gui/$UID/dev.gigantic.t\n{agent_print}{}",
+                "1\nt: kick gui/$UID/dev.gigantic.t failed on 2; no second rollback\nt@2 setup\n{unkicked}launchctl bootout gui/$UID/dev.gigantic.t\n{agent_print}{}",
                 bootstrap_call.repeat(5)
             )
         );
         rm("launchctl.bootstrap.code");
         rm("booted");
         repoint("3");
-        // a disabled agent is never booted out: the kick is the kickstart it always was
+        // a disabled agent is never restarted: read, and neither booted out nor bootstrapped
         let on_three = json!({"at": 0, "ok": true, "previous": "2", "smoke": [], "version": "3"});
         fs::write(state_dir.join("t.json"), on_three.to_string()).unwrap();
         put_file(
@@ -863,12 +862,32 @@ mod tests {
         );
         assert_eq!(
             run(&["--back"]),
-            format!(
-                "0\nt 2: green, 2 smoke probes\nt@2 setup\n{agent_print}launchctl print-disabled gui/$UID\nlaunchctl kickstart -k gui/$UID/dev.gigantic.t\nt@2 version\nchk x\n"
-            )
+            format!("0\nt 2: green, 2 smoke probes\n{}", steps("2"))
         );
         rm("launchctl.print-disabled.out");
+        // an agent loaded from a plist elsewhere is reloaded from that one
+        put_file("elsewhere.plist", "");
+        put_file(
+            "launchctl.print.out",
+            &format!("path = {}/elsewhere.plist\n", host.display()),
+        );
+        assert_eq!(
+            run(&["--back"]),
+            format!(
+                "0\nt 3: green, 2 smoke probes\n{}",
+                reloaded("3", "elsewhere.plist")
+            )
+        );
+        rm("elsewhere.plist");
         rm("launchctl.print.out");
+        // an agent that is not loaded, so naming no path, is bootstrapped from its LaunchAgents plist
+        put_file("booted", "");
+        assert_eq!(
+            run(&["--back"]),
+            format!("0\nt 2: green, 2 smoke probes\n{}", lwcr("2"))
+        );
+        // and with no plist there either, the kick leaves the agent as it is (`steps`, throughout)
+        rm(agent_plist);
 
         // a red swap whose record cannot be saved still rolls back, then names the failed saves
         tag("2");
@@ -896,6 +915,7 @@ mod tests {
         // the same under a managed launch constraint: the rollback's kick decides afresh and reloads
         // the agent again
         put_file("launchctl.print.out", &constrained_agent);
+        put_file(agent_plist, "");
         repoint("2");
         put("1");
         assert_eq!(
@@ -906,6 +926,7 @@ mod tests {
             )
         );
         rm("launchctl.print.out");
+        rm(agent_plist);
         assert_eq!(state(), r#""1" "0" false "chk x" "2""#);
         let back = r#""t version" 0, "chk x" 3, "t version" 0"#;
         assert_eq!(probes(), format!(r#"{back}, "chk x" 0"#));
@@ -1174,7 +1195,7 @@ mod tests {
     /// The move off mise, as the OLD release drives it: tool `m`, mise's versions 1 (an old release,
     /// whose `setup` puts the link and the agent back on mise's shim) and 2 (this very binary) under
     /// `$XDG_DATA_HOME/mise`; the shim execs mise's active version. An old tick bumps mise, then
-    /// drains, runs `m setup` through the shim, kickstarts and smokes, and on red `mise use`s 1 and
+    /// drains, runs `m setup` through the shim, kicks and smokes, and on red `mise use`s 1 and
     /// runs its setup.
     #[expect(
         clippy::cognitive_complexity,

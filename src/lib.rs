@@ -1,6 +1,6 @@
 //! hotswap — the `upgrade` verb inside each gigantic tool: packslip verifies and unpacks each
 //! release into a version dir of hotswap's own, and hotswap owns the moment between — drain,
-//! repoint, setup, kickstart, smoke, then settle or roll back.
+//! repoint, setup, reload, smoke, then settle or roll back.
 use serde::{Deserialize, Serialize};
 use std::{
     env,
@@ -37,16 +37,19 @@ echo "hotswap: $1 reloaded from $3"
     };
 }
 
-/// The swap's step for a manifest agent, decided when it runs: `$0` the label, `$1` the domain. An
-/// agent loaded from a plist path with a managed launch constraint, and not disabled, is reloaded
-/// from that path; anything else is kickstarted.
+/// The swap's step for a manifest agent, decided when it runs: `$0` the label, `$1` the domain. Its
+/// plist is the file the loaded job's `path =` line names, else `~/Library/LaunchAgents/<label>.plist`.
+/// A disabled agent is not restarted, nor is one with no plist, each saying so in one line; any
+/// other, loaded or not, is reloaded from its plist. Never a kickstart.
 #[doc(hidden)]
 pub const KICK: &str = concat!(
     reload!(),
     r#"
-s=$(launchctl print "$1/$0" 2>/dev/null)
-p=$(echo "$s" | sed -n 's/^[[:space:]]*path = //p' | head -1)
-if [ -n "$p" ] && echo "$s" | grep -q "managed LWCR" && ! launchctl print-disabled "$1" 2>/dev/null | grep -q "\"$0\" => disabled"; then reload "$1/$0" "$1" "$p"; else launchctl kickstart -k "$1/$0"; fi"#
+p=$(launchctl print "$1/$0" 2>/dev/null | sed -n 's/^[[:space:]]*path = //p' | head -1)
+[ -f "$p" ] || p="$HOME/Library/LaunchAgents/$0.plist"
+if launchctl print-disabled "$1" 2>/dev/null | grep -q "\"$0\" => disabled"; then echo "hotswap: $1/$0 is disabled: not restarted"
+elif [ -f "$p" ]; then reload "$1/$0" "$1" "$p"
+else echo "hotswap: $1/$0 has no plist at $p: not restarted"; fi"#
 );
 
 /// packslip, pinned: its version, then per host (`uname -sm`) the release platform, the hash
@@ -94,7 +97,7 @@ reload "$0" "$1" "$2"; r=$?; rm -f "$3"; exit $r"#
 )]
 #[serde(default)]
 pub struct Manifest {
-    /// Launchd labels kickstarted once setup ran; the tool's own upgrade agent never is.
+    /// Launchd labels reloaded once setup ran; the tool's own upgrade agent never is.
     pub agents: Vec<String>,
     /// The executable, when it is not named for the tool; empty means the tool's name.
     pub bin: String,
@@ -935,8 +938,7 @@ pub fn upgrade(tool: &str, manifest: &Manifest, args: &[String]) -> i32 {
         }
         // Setup, then the kicks (a new agent is loaded only once setup ran), then the smoke probes;
         // never the tool's own upgrade agent, whose kick would kill this very swap. A kick reads
-        // the agent when it runs: reloaded when it carries a managed launch constraint, else
-        // kickstarted.
+        // the agent when it runs: reloaded from its plist, unless disabled or without one.
         let kick = manifest.agents.iter().filter(|agent| **agent != me).map(|agent| {
             ["/bin/sh", "-c", KICK, agent, &format!("gui/{uid}")]
                 .map(String::from)

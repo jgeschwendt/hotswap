@@ -102,7 +102,7 @@
         <g transform="translate(0,24)"><rect class="flow-box" width="176" height="96" rx="8" /><text class="flow-name" x="12" y="24">① latest</text><text class="flow-note" x="12" y="46">releases/latest redirect:</text><text class="flow-note" x="12" y="64">the tag, no API quota</text></g>
         <g transform="translate(224,24)"><rect class="flow-box" width="176" height="96" rx="8" /><text class="flow-name" x="12" y="24">② fetch</text><text class="flow-note" x="12" y="46">packslip install, signer</text><text class="flow-note" x="12" y="64">pinned; staged, moved</text><text class="flow-note" x="12" y="82">to &lt;tool&gt;/&lt;V&gt;/</text></g>
         <g transform="translate(448,24)"><rect class="flow-box" width="176" height="96" rx="8" /><text class="flow-name" x="12" y="24">③ drain, repoint</text><text class="flow-note" x="12" y="46">a refusal swaps nothing;</text><text class="flow-note" x="12" y="64">then current → &lt;V&gt;,</text><text class="flow-note" x="12" y="82">renamed over</text></g>
-        <g transform="translate(448,164)"><rect class="flow-box" width="176" height="96" rx="8" /><text class="flow-name" x="12" y="24">④ swap</text><text class="flow-note" x="12" y="46">setup, kickstart,</text><text class="flow-note" x="12" y="64">smoke</text></g>
+        <g transform="translate(448,164)"><rect class="flow-box" width="176" height="96" rx="8" /><text class="flow-name" x="12" y="24">④ swap</text><text class="flow-note" x="12" y="46">setup, reload agents,</text><text class="flow-note" x="12" y="64">smoke</text></g>
         <g transform="translate(224,164)"><rect class="flow-box" width="176" height="96" rx="8" /><text class="flow-name" x="12" y="24">⑤ settle</text><text class="flow-note" x="12" y="46">record green</text></g>
         <g transform="translate(0,164)"><rect class="flow-box" width="176" height="96" rx="8" /><text class="flow-name" x="12" y="24">⑥ prune</text><text class="flow-note" x="12" y="46">keep current and</text><text class="flow-note" x="12" y="64">previous, drop the rest</text></g>
         <g transform="translate(448,304)"><rect class="flow-box" width="176" height="96" rx="8" /><text class="flow-name" x="12" y="24">⑦ roll back</text><text class="flow-note" x="12" y="46">current → previous,</text><text class="flow-note" x="12" y="64">no network; ④'s</text><text class="flow-note" x="12" y="82">steps again</text></g>
@@ -316,22 +316,23 @@
     <li><strong>Swap</strong> — <code>current</code> repointed, then
       <code>&lt;tool&gt; setup</code>, then a kick of each manifest agent except the
       tool's upgrade agent, whose kick would kill the running swap; setup first, since it
-      bootstraps an agent a release adds and kicking an unloaded label fails. The kick is one
-      shell step that reads the agent when it runs (so <code>--check</code> runs no
-      <code>launchctl</code> and a rollback decides again). An agent loaded at login
-      carries a managed launch constraint (<code>launchctl print</code> shows
-      <code>managed LWCR</code>) made for the old binary, which can strand the job in
-      <code>spawn failed</code>, exit 78; a kickstart keeps the constraint, a bootout
-      then bootstrap drops it. So an agent loaded from a plist path (the print's
-      <code>path =</code> line) with the constraint, and not disabled, is booted out,
-      waited out and bootstrapped from that path (five tries; none succeeding fails the step and
-      rolls back); anything else, a disabled one included, is kickstarted with
-      <code>-k</code>.</li>
+      writes the plist of an agent a release adds. The kick is one shell step that reads the
+      agent when it runs (so <code>--check</code> runs no <code>launchctl</code> and a
+      rollback decides again), and never <code>launchctl kickstart</code>: an agent
+      loaded at login carries a managed launch constraint (<code>launchctl print</code>
+      shows <code>managed LWCR</code>) made for the old binary, which can strand the job
+      in <code>spawn failed</code>, exit 78; a kickstart keeps the constraint, a bootout
+      then bootstrap drops it. The agent's plist is the file the loaded job's
+      <code>path =</code> line names, else
+      <code>~/Library/LaunchAgents/&lt;label&gt;.plist</code>. The agent, loaded or
+      not, is booted out, waited out (30 s at most) and bootstrapped from that plist (five
+      tries; none succeeding fails the step and rolls back). A disabled agent is not
+      restarted, nor is one with no plist; each says so in one line and the step passes.</li>
     <li><strong>Smoke</strong> — the manifest's smoke commands, against the new processes.</li>
     <li><strong>Settle or roll back</strong> — green: record the swap in
       <code>~/.local/state/hotswap/&lt;tool&gt;.json</code> and prune to current and
       previous. Red: record the version red, so a crash from here on reads red; repoint to the
-      previous version, then setup, kickstart and smoke; exit 1 naming
+      previous version, then setup, the kicks and smoke; exit 1 naming
       the failing probe. A previous version no longer in the layout is never recorded, and one
       whose record is red is never rolled back onto unless it held (passed its own steps as a
       rollback target); the failed version then stays current, red.</li>
