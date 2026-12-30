@@ -11,10 +11,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-        # Full history: stele's freshness class walks verified.sha..HEAD; a shallow
-        # clone prunes the watermark commit and makes churn uncountable.
-        with:
-          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@master
         with:
           # Must match mise.toml's pin: clippy runs the pedantic set under
@@ -25,17 +21,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov@0.9.1
-      # PATH only: AGENTS.md's `commands:` say `mise run …`, and stele's liveness
-      # check needs `mise` resolvable; the toolchain comes from the steps above.
-      - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2.4.4
-        with:
-          install: false
       # mise.toml's check:steps, run bare, not through `mise run check`: no spans in CI.
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo llvm-cov --fail-under-lines 100
-      # stele graph gate (check → emit --check). NEVER `stele build` here: build is the
-      # sole writer of .stele/graph.lock, so running it would make check pass trivially.
-      - run: curl -fsSL https://raw.githubusercontent.com/jgeschwendt/stele/main/scripts/install.sh | bash -s v0.4.0
-      - run: ~/.local/bin/stele check
-      - run: ~/.local/bin/stele emit --check

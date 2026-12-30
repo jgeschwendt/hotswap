@@ -1,4 +1,0 @@
-# Invariants
-
-| claim | node | anchor |
-| --- | --- | --- |
